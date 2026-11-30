@@ -63,3 +63,13 @@ describe('PAN / GSTIN validation (US-07.01, US-07.03)', () => {
     expect(checkOwnGstin(gstin('29'), '29', 'AAAAA1111A').ok).toBe(false);
   });
 });
+
+import { isAdult } from '../src/dates.js';
+describe('age gate (US-01.02)', () => {
+  it('is 18 exactly on the 18th birthday, not a day before', () => {
+    expect(isAdult('2008-12-01', '2026-12-01')).toBe(true);
+    expect(isAdult('2008-12-02', '2026-12-01')).toBe(false);
+    expect(isAdult('2008-02-29', '2026-02-28')).toBe(false);
+    expect(isAdult('2008-02-29', '2026-03-01')).toBe(true);
+  });
+});

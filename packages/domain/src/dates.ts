@@ -75,3 +75,13 @@ export function formatTimeIST(value: string | Date): string {
 export function todayIST(now: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: IST, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
+
+/** True when someone born on `dob` is at least `minYears` old on `onDate` (IST business dates). DPDP age gate: US-01.02. */
+export function isAdult(dob: string, onDate: string, minYears = 18): boolean {
+  parse(dob);
+  const [by, bm, bd] = dob.split('-').map(Number) as [number, number, number];
+  const [y, m, d] = onDate.split('-').map(Number) as [number, number, number];
+  let age = y - by;
+  if (m < bm || (m === bm && d < bd)) age--;
+  return age >= minYears;
+}

@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import { sha256Hex, type EvidenceRepo, type EvidenceStore, KeyConflictError } from './evidence.js';
 import { parseWebhook, verifyMetaSignature } from './whatsapp.js';
+import { registerAuthRoutes, type AuthDeps } from './auth/routes.js';
 
 export interface ServerDeps {
   store: EvidenceStore;
@@ -13,6 +14,8 @@ export interface ServerDeps {
   enqueue(job: { artifactKey: string; sha256Hex: string; messageId: string; workspaceId: string }): Promise<void>;
   now?: () => Date;
   region?: string;
+  /** Phone-OTP sign-in, sign-up and DPDP consent routes (EP-00, EP-01). */
+  auth?: AuthDeps;
 }
 
 const safeEqual = (a: string, b: string) => {
@@ -27,9 +30,21 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   const region = deps.region ?? 'ap-south-1';
 
   // Keep the exact bytes Meta sent: the signature and the evidence hash are both over the raw body.
-  app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
+  // The exact bytes are kept on `rawBody` (needed for the signature check and the evidence hash); JSON is parsed for everyone else.
+  app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (req, body, done) => {
+    (req as unknown as { rawBody: Buffer }).rawBody = body as Buffer;
+    if ((body as Buffer).length === 0) return done(null, undefined);
+    try {
+      done(null, JSON.parse((body as Buffer).toString('utf8')));
+    } catch {
+      const err = new Error('Invalid JSON') as Error & { statusCode: number };
+      err.statusCode = 400;
+      done(err, undefined);
+    }
+  });
 
   app.get('/health', async () => ({ ok: true }));
+  if (deps.auth) registerAuthRoutes(app, deps.auth);
 
   // Meta subscription handshake.
   app.get('/webhooks/whatsapp', async (req, reply) => {
@@ -41,7 +56,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
 
   app.post('/webhooks/whatsapp', async (req, reply) => {
-    const raw = req.body as Buffer;
+    const raw = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
     const sig = req.headers['x-hub-signature-256'];
     if (!verifyMetaSignature(raw, typeof sig === 'string' ? sig : undefined, deps.whatsapp.appSecret)) {
       return reply.code(401).send({ error: 'invalid signature' });
