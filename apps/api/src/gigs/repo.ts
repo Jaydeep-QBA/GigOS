@@ -18,6 +18,8 @@ export const COLS = `
   ${TS('g.load_in_at')} AS load_in_at, ${TS('g.soundcheck_at')} AS soundcheck_at, ${TS('g.set_start_at')} AS set_start_at,
   ${TS('g.set_end_at')} AS set_end_at, ${TS('g.curfew_at')} AS curfew_at,
   g.poc_name, g.poc_phone, g.dress_code, g.hospitality_notes, g.day_sheet_version,
+  (SELECT s.offer_status FROM gig_lineup_splits s WHERE s.gig_id = g.gig_id AND s.user_id = app.current_user_id() ORDER BY s.split_id LIMIT 1) AS my_offer,
+  (SELECT sum(s.payout_paise)::bigint FROM gig_lineup_splits s WHERE s.gig_id = g.gig_id AND s.user_id = app.current_user_id()) AS my_payout,
   f.deal_structure, f.gross_fee_paise::bigint AS gross_fee_paise`;
 export const FROM = `FROM gigs g JOIN workspaces w ON w.workspace_id = g.workspace_id LEFT JOIN gig_financials f ON f.gig_id = g.gig_id`;
 
@@ -44,6 +46,8 @@ export interface GigRow {
   dress_code: string | null;
   hospitality_notes: string | null;
   day_sheet_version: number;
+  my_offer: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'SUB_CASCADED' | null;
+  my_payout: string | number | null;
   deal_structure: string | null;
   /** null when the viewer is not allowed to see money (crew) — masked by row-level security. */
   gross_fee_paise: string | number | null;
@@ -72,6 +76,10 @@ export interface Gig {
   dressCode: string | null;
   hospitalityNotes: string | null;
   dayVersion: number;
+  /** My answer to the offer to play this gig, if I am lined up for it. */
+  myOffer: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'SUB_CASCADED' | null;
+  /** My own payout for this gig — the only money a crew member sees. */
+  myPayoutPaise: number | null;
   dealStructure: string | null;
   grossFeePaise: number | null;
   /** The first-hold this second hold sits behind, if any (US-03.04). */
@@ -101,6 +109,8 @@ export const toGig = (r: GigRow): Gig => ({
   dressCode: r.dress_code,
   hospitalityNotes: r.hospitality_notes,
   dayVersion: r.day_sheet_version,
+  myOffer: r.my_offer,
+  myPayoutPaise: r.my_payout === null ? null : Number(r.my_payout),
   dealStructure: r.deal_structure,
   grossFeePaise: r.gross_fee_paise === null ? null : Number(r.gross_fee_paise),
 });

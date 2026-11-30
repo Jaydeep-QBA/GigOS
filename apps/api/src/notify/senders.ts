@@ -97,6 +97,40 @@ export class WhatsAppCloudSender implements WhatsAppSender {
   }
 }
 
+export interface SmsSender {
+  /** Send a DLT-registered template SMS. `vars` fill the template variables in order. `to` is E.164. */
+  send(to: string, vars: string[]): Promise<SendResult>;
+}
+
+/**
+ * MSG91 "Flow" API (DLT-registered templates, required for any SMS in India). The template id is the one registered with
+ * TRAI DLT and mapped in MSG91; variables are passed as var1, var2, var3.
+ */
+export class Msg91SmsSender implements SmsSender {
+  constructor(private readonly opts: { authKey: string; templateId: string; fetchImpl?: FetchLike }) {}
+
+  async send(to: string, vars: string[]): Promise<SendResult> {
+    const f = this.opts.fetchImpl ?? (fetch as unknown as FetchLike);
+    let res;
+    try {
+      res = await f('https://control.msg91.com/api/v5/flow/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json', authkey: this.opts.authKey },
+        body: JSON.stringify({
+          template_id: this.opts.templateId,
+          short_url: '0',
+          recipients: [{ mobiles: to.replace(/^\+/, ''), ...Object.fromEntries(vars.map((v, i) => [`var${i + 1}`, v])) }],
+        }),
+      });
+    } catch (e) {
+      return { ok: false, permanent: false, error: `network: ${(e as Error).message}` };
+    }
+    const body = (await res.json().catch(() => null)) as { type?: string; message?: string } | null;
+    if (res.status >= 200 && res.status < 300 && body?.type === 'success') return { ok: true, id: body.message ?? 'msg91' };
+    return { ok: false, permanent: !transient(res.status), error: body?.message ?? `HTTP ${res.status}` };
+  }
+}
+
 /** Development senders: print instead of sending. */
 export const consolePush: PushSender = {
   async send(messages) {
@@ -107,5 +141,11 @@ export const consoleWhatsApp: WhatsAppSender = {
   async sendTemplate(to, template, params) {
     console.log(`[DEV WHATSAPP] ${to} template ${template}: ${params.join(' | ')}`);
     return { ok: true, id: 'dev-wa' };
+  },
+};
+export const consoleSms: SmsSender = {
+  async send(to, vars) {
+    console.log(`[DEV SMS] ${to}: ${vars.join(' | ')}`);
+    return { ok: true, id: 'dev-sms' };
   },
 };

@@ -52,9 +52,11 @@ export default function AppLayout() {
     >
       <Tabs.Screen name="index" options={{ title: 'Calendar' }} />
       <Tabs.Screen name="daysheet" options={{ title: 'Day Sheet' }} />
+      <Tabs.Screen name="band" options={{ title: 'Band' }} />
       {/* Opened from the Calendar's "+ Add gig" button; not a tab. */}
       <Tabs.Screen name="add-gig" options={{ href: null, title: 'Add gig' }} />
       <Tabs.Screen name="edit-times" options={{ href: null, title: 'Edit gig' }} />
+      <Tabs.Screen name="lineup" options={{ href: null, title: 'Lineup' }} />
     </Tabs>
   );
 }

@@ -28,6 +28,8 @@ export interface Gig {
   dressCode?: string | null;
   hospitalityNotes?: string | null;
   dayVersion?: number;
+  myOffer?: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'SUB_CASCADED' | null;
+  myPayoutPaise?: number | null;
   behindGigId?: string | null;
 }
 
@@ -126,6 +128,7 @@ export function createGigsApi(baseUrl: string, getToken: () => Promise<string | 
     daySheet: (id: string) => call<DaySheet>('GET', `/gigs/${id}/daysheet`),
     acknowledge: (id: string) => call<{ version: number }>('POST', `/gigs/${id}/ack`),
     update: (id: string, patch: EditPatch) => call<{ gig: Gig }>('PATCH', `/gigs/${id}`, patch).then((r) => r.gig),
+    addBlackout: (startsAt: string, endsAt: string, reason?: string) => call<{ blackout: { id: string } }>('POST', '/blackouts', { startsAt, endsAt, reason }),
     challengeDraft: (id: string) => call<{ text: string; responseWindowHours: number }>('GET', `/gigs/${id}/challenge-draft`),
   };
 }

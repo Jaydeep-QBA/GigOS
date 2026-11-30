@@ -7,6 +7,8 @@ import { useAuth } from '../../src/auth/AuthProvider';
 import type { Conflict, Gig } from '../../src/calendar/gigs-api';
 import { conflictIndex, defaultRange, describeConflict, feeLabel, groupByDate, holdLabel, STATUS_LABEL, timeLine, type StatusFilter } from '../../src/calendar/viewmodel';
 import { colors, radius, space } from '../../src/theme';
+import { dayRangeIST } from '../../src/band/form';
+import { offerLine } from '../../src/band/viewmodel';
 import { Button, ErrorText, Muted } from '../../src/ui/kit';
 
 const STATUS_COLOR = { CONFIRMED: colors.ok, FIRST_HOLD: colors.warn, SECOND_HOLD: colors.warn, INQUIRY: colors.textMuted, COMPLETED: colors.textMuted, CANCELLED: colors.danger } as const;
@@ -20,7 +22,7 @@ const FILTERS: { value: StatusFilter; label: string }[] = [
 let lastLoad: { gigs: Gig[]; conflicts: Conflict[] } | null = null;
 
 export default function CalendarScreen() {
-  const { gigs: api } = useAuth();
+  const { gigs: api, band } = useAuth();
   const router = useRouter();
   const [gigs, setGigs] = useState<Gig[]>(lastLoad?.gigs ?? []);
   const [conflicts, setConflicts] = useState<Conflict[]>(lastLoad?.conflicts ?? []);
@@ -62,6 +64,30 @@ export default function CalendarScreen() {
         setPending({ gig, conflicts: ((e.details as { conflicts?: Conflict[] })?.conflicts ?? []), reason: overrideReason ?? '' });
       } else setError(e instanceof ApiError && e.code === 'NETWORK' ? 'No internet connection.' : 'That change could not be saved.');
     }
+  }
+
+  const [declined, setDeclined] = useState<Gig | null>(null);
+
+  async function answer(gig: Gig, a: 'ACCEPTED' | 'DECLINED') {
+    setError(null);
+    try {
+      await band.respond(gig.id, a);
+      if (a === 'DECLINED') setDeclined(gig); // offer to block the date everywhere (US-03.12 AC-3)
+      await load();
+    } catch {
+      setError('Could not send your answer. Check your connection.');
+    }
+  }
+
+  async function blockDate(gig: Gig) {
+    try {
+      const r = dayRangeIST(gig.eventDate);
+      await api.addBlackout(r.startsAt, r.endsAt, 'Declined a gig');
+    } catch {
+      setError('Could not block that date.');
+    }
+    setDeclined(null);
+    await load();
   }
 
   async function challenge(gig: Gig) {
@@ -133,6 +159,13 @@ export default function CalendarScreen() {
               {behind ? <Muted>Behind “{behind.title}”</Muted> : null}
               {clash ? <Text style={s.clash}>Clash — {clash[0]}</Text> : null}
               {fee ? <Text style={s.fee}>{fee}</Text> : null}
+              {offerLine(g.myOffer, g.myPayoutPaise) ? <Text style={s.offer}>{offerLine(g.myOffer, g.myPayoutPaise)}</Text> : null}
+              {g.myOffer === 'PENDING' ? (
+                <View style={s.answerRow}>
+                  <View style={{ flex: 1 }}><Button title="Accept" onPress={() => answer(g, 'ACCEPTED')} /></View>
+                  <View style={{ flex: 1 }}><Button title="Decline" onPress={() => answer(g, 'DECLINED')} secondary /></View>
+                </View>
+              ) : null}
               {g.status === 'CONFIRMED' ? <Button title="Open Day Sheet" onPress={() => router.push({ pathname: '/daysheet', params: { gigId: g.id } })} secondary /> : null}
               {g.status === 'SECOND_HOLD' ? <Button title="Challenge 1st hold" onPress={() => challenge(g)} secondary /> : null}
               {g.status === 'FIRST_HOLD' || g.status === 'SECOND_HOLD' || g.status === 'INQUIRY' ? (
@@ -142,6 +175,15 @@ export default function CalendarScreen() {
           );
         }}
       />
+
+      {declined ? (
+        <View style={s.sheet}>
+          <Text style={s.bannerTitle}>You declined “{declined.title}”</Text>
+          <Text style={s.bannerText}>Block {declined.eventDate} across all your bands so you are not offered other gigs that day?</Text>
+          <Button title="Block this date" onPress={() => blockDate(declined)} />
+          <Button title="No thanks" onPress={() => setDeclined(null)} secondary />
+        </View>
+      ) : null}
 
       {pending ? (
         <View style={s.sheet}>
@@ -187,6 +229,8 @@ const s = StyleSheet.create({
   hold: { color: colors.warn, fontWeight: '700', fontSize: 13 },
   clash: { color: colors.danger, fontSize: 13, fontWeight: '600' },
   fee: { color: colors.text, fontWeight: '800', fontSize: 16 },
+  offer: { color: colors.accent, fontWeight: '700', fontSize: 13 },
+  answerRow: { flexDirection: 'row', gap: space.sm },
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: colors.surfaceElevated, borderTopColor: colors.danger, borderTopWidth: 2, padding: space.lg, gap: space.sm },
   input: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md, color: colors.text, padding: space.md, fontSize: 15 },
 });

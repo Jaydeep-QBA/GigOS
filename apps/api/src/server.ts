@@ -5,6 +5,7 @@ import { parseWebhook, verifyMetaSignature } from './whatsapp.js';
 import { registerAuthRoutes, type AuthDeps } from './auth/routes.js';
 import { registerGigRoutes, type GigDeps } from './gigs/routes.js';
 import { registerDeviceRoutes, type DeviceDeps } from './notify/routes.js';
+import { registerWorkspaceRoutes, type WorkspaceDeps } from './workspaces/routes.js';
 
 export interface ServerDeps {
   store: EvidenceStore;
@@ -22,6 +23,8 @@ export interface ServerDeps {
   gigs?: GigDeps;
   /** Push-token registration (EP-04 crew alerts). */
   devices?: DeviceDeps;
+  /** Bands, members, invitations and lineups (EP-00, EP-03). */
+  workspaces?: WorkspaceDeps;
 }
 
 const safeEqual = (a: string, b: string) => {
@@ -53,6 +56,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   if (deps.auth) registerAuthRoutes(app, deps.auth);
   if (deps.gigs) registerGigRoutes(app, deps.gigs);
   if (deps.devices) registerDeviceRoutes(app, deps.devices);
+  if (deps.workspaces) registerWorkspaceRoutes(app, deps.workspaces);
 
   // Meta subscription handshake.
   app.get('/webhooks/whatsapp', async (req, reply) => {

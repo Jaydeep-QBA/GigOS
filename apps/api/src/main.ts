@@ -5,7 +5,10 @@ import { MemoryRefreshStore, TokenService } from './auth/tokens.js';
 import { UserRepo } from './auth/users.js';
 import { DaySheetRepo } from './gigs/daysheet.js';
 import { GigRepo } from './gigs/repo.js';
-import { consolePush, consoleWhatsApp } from './notify/senders.js';
+import { LineupRepo } from './gigs/lineup.js';
+import { InviteWorker } from './notify/invites.js';
+import { consolePush, consoleSms, consoleWhatsApp } from './notify/senders.js';
+import { WorkspaceRepo } from './workspaces/repo.js';
 import { NotificationWorker } from './notify/worker.js';
 import { buildServer } from './server.js';
 
@@ -43,10 +46,13 @@ const app = buildServer({
   },
   gigs: { gigs: new GigRepo(db), daySheets: new DaySheetRepo(db), tokens },
   devices: { db, tokens },
+  workspaces: { workspaces: new WorkspaceRepo(db), lineup: new LineupRepo(db), tokens },
 });
 
 // Delivery worker: in dev it prints alerts instead of sending them. Production runs it as its own process with real senders.
 const worker = new NotificationWorker(db, consolePush, consoleWhatsApp);
+const inviteWorker = new InviteWorker(db, consoleWhatsApp, consoleSms);
+setInterval(() => void inviteWorker.runOnce().catch((e) => console.error('invite worker', e)), 5_000).unref();
 setInterval(() => void worker.runOnce().catch((e) => console.error('worker', e)), 5_000).unref();
 
 const port = Number(process.env['PORT'] ?? 3001);

@@ -189,6 +189,7 @@ export default function DaySheetScreen() {
             </View>
           ) : null}
 
+          {sheet.canManage && sheet.gig.workspaceType !== 'SOLO' ? <Button title="Manage lineup" onPress={() => router.push({ pathname: '/lineup', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
           {sheet.canManage ? <Button title="Edit times & details" onPress={() => router.push({ pathname: '/edit-times', params: { gigId: sheet.gig.id } })} secondary /> : null}
         </>
       )}
