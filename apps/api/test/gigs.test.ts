@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { MemoryEvidenceRepo, MemoryEvidenceStore } from '../src/evidence.js';
 import { adaptPglite } from '../src/dev-db.js';
+import { DaySheetRepo } from '../src/gigs/daysheet.js';
 import { GigRepo } from '../src/gigs/repo.js';
 import { MemoryRefreshStore, TokenService } from '../src/auth/tokens.js';
 import { buildServer } from '../src/server.js';
@@ -42,7 +43,7 @@ beforeAll(async () => {
     whatsapp: { appSecret: 's', verifyToken: 'v' },
     resolveWorkspace: async () => null,
     enqueue: async () => {},
-    gigs: { gigs: new GigRepo(adaptPglite(pg)), tokens, now: () => NOW },
+    gigs: { gigs: new GigRepo(adaptPglite(pg)), daySheets: new DaySheetRepo(adaptPglite(pg)), tokens, now: () => NOW },
   });
 }, 60_000);
 

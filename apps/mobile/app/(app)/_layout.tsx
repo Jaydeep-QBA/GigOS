@@ -27,6 +27,7 @@ export default function AppLayout() {
       <Tabs.Screen name="daysheet" options={{ title: 'Day Sheet' }} />
       {/* Opened from the Calendar's "+ Add gig" button; not a tab. */}
       <Tabs.Screen name="add-gig" options={{ href: null, title: 'Add gig' }} />
+      <Tabs.Screen name="edit-times" options={{ href: null, title: 'Edit gig' }} />
     </Tabs>
   );
 }

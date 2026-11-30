@@ -8,11 +8,11 @@ TypeScript everywhere · **PostgreSQL 16** (RLS, money as BIGINT paise) · React
 ## Layout
 | Path | What it is | Status |
 |---|---|---|
-| `packages/domain` | Pure rules shared by phone and server: money (paise), GST/place-of-supply, Rule 33, TDS, MSME interest, conflicts, deal P&L, baggage, UPI | 57 golden tests, encode the acceptance-criteria worked examples |
+| `packages/domain` | Pure rules shared by phone and server: money (paise), GST/place-of-supply, Rule 33, TDS, MSME interest, conflicts, deal P&L, baggage, UPI, Day Sheet timeline and curfew meter | 69 golden tests, encode the acceptance-criteria worked examples |
 | `packages/schemas` | Zod enums and the strict AI-extraction contract | tested |
-| `packages/db` | SQL migrations (`0001_core`, `0002_rls`, `0003_blackouts`) and the permission-matrix tests | 36 permission-matrix tests on in-process Postgres |
-| `apps/api` | Fastify API: WhatsApp evidence webhook, phone-OTP auth + DPDP consent, gigs / holds / conflicts / blackouts (all queries run under row-level security) | 70 tests; S3 Object Lock store and production wiring still to do |
-| `apps/mobile` | Expo app: sign-in and consent (EN/HI), Calendar with holds, clash banner and add-gig form, Day Sheet (sample data) | 42 logic tests; bundles for Android; not yet run on a device |
+| `packages/db` | SQL migrations (`0001_core`, `0002_rls`, `0003_blackouts`, `0004_daysheet`) and the permission-matrix tests | 36 permission-matrix tests on in-process Postgres |
+| `apps/api` | Fastify API: WhatsApp evidence webhook, phone-OTP auth + DPDP consent, gigs / holds / conflicts / blackouts, Day Sheet with before→after diffs and acknowledgements (all queries run under row-level security) | 85 tests; S3 Object Lock store and production wiring still to do |
+| `apps/mobile` | Expo app: sign-in and consent (EN/HI), Calendar with holds, clash banner and add-gig form, Day Sheet from real gigs with CHANGED badges, acknowledge and edit-times | 47 logic tests; bundles for Android; not yet run on a device |
 | `apps/web` | Next.js; GST calculator page for CA review | builds |
 
 ## Run it

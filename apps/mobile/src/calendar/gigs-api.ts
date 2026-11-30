@@ -23,7 +23,48 @@ export interface Gig {
   dealStructure: string | null;
   /** null when the viewer may not see money (crew). */
   grossFeePaise: number | null;
+  pocName?: string | null;
+  pocPhone?: string | null;
+  dressCode?: string | null;
+  hospitalityNotes?: string | null;
+  dayVersion?: number;
   behindGigId?: string | null;
+}
+
+export type CriticalField = 'LOAD_IN' | 'SOUNDCHECK' | 'SET_START' | 'SET_END' | 'CURFEW' | 'VENUE' | 'DATE' | 'STATUS';
+
+export interface TimelineEntry {
+  at: string;
+  label: string;
+  detail?: string;
+  kind: 'TRAVEL' | 'LOGISTICS' | 'SHOW' | 'CURFEW';
+  field?: CriticalField;
+}
+
+export interface DaySheet {
+  gig: Gig;
+  canManage: boolean;
+  version: number;
+  timeline: TimelineEntry[];
+  curfew: { curfewAt: string | null; setWindowMinutes: number | null; wrapUpCueAt: string | null; overruns: boolean };
+  changes: { version: number; field: CriticalField; label: string; oldValue: string | null; newValue: string | null; at: string }[];
+  pending: { field: CriticalField; label: string; was: string | null; now: string | null }[];
+  ack: { lastAckedVersion: number; needsAck: boolean };
+  crew?: { userId: string; name: string | null; role: string; acknowledged: boolean }[];
+}
+
+export interface EditPatch {
+  title?: string;
+  venueName?: string;
+  loadInAt?: string;
+  soundcheckAt?: string;
+  setStartAt?: string;
+  setEndAt?: string;
+  curfewAt?: string;
+  pocName?: string;
+  pocPhone?: string;
+  dressCode?: string;
+  hospitalityNotes?: string;
 }
 
 export interface Conflict {
@@ -68,6 +109,9 @@ export function createGigsApi(baseUrl: string, getToken: () => Promise<string | 
     create: (g: NewGigPayload) => call<{ gig: Gig; warnings: Conflict[] }>('POST', '/gigs', g),
     setStatus: (id: string, to: GigStatus, overrideReason?: string) =>
       call<{ gig: Gig; warnings: Conflict[] }>('POST', `/gigs/${id}/status`, { to, overrideReason }),
+    daySheet: (id: string) => call<DaySheet>('GET', `/gigs/${id}/daysheet`),
+    acknowledge: (id: string) => call<{ version: number }>('POST', `/gigs/${id}/ack`),
+    update: (id: string, patch: EditPatch) => call<{ gig: Gig }>('PATCH', `/gigs/${id}`, patch).then((r) => r.gig),
     challengeDraft: (id: string) => call<{ text: string; responseWindowHours: number }>('GET', `/gigs/${id}/challenge-draft`),
   };
 }

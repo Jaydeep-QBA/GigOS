@@ -3,6 +3,7 @@ import { FileEvidenceStore, MemoryEvidenceRepo } from './evidence.js';
 import { MemoryOtpStore, OtpService } from './auth/otp.js';
 import { MemoryRefreshStore, TokenService } from './auth/tokens.js';
 import { UserRepo } from './auth/users.js';
+import { DaySheetRepo } from './gigs/daysheet.js';
 import { GigRepo } from './gigs/repo.js';
 import { buildServer } from './server.js';
 
@@ -38,7 +39,7 @@ const app = buildServer({
     users: new UserRepo(db),
     ipSecret: process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret',
   },
-  gigs: { gigs: new GigRepo(db), tokens },
+  gigs: { gigs: new GigRepo(db), daySheets: new DaySheetRepo(db), tokens },
 });
 
 const port = Number(process.env['PORT'] ?? 3001);

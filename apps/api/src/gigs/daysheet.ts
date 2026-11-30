@@ -1,0 +1,171 @@
+import {
+  buildTimeline,
+  changedFields,
+  curfewMeter,
+  FIELD_LABEL,
+  pendingChanges,
+  type CriticalField,
+  type CurfewMeter,
+  type TimelineEntry,
+  type TravelLegLite,
+} from '@stageledger/domain';
+import type { Db } from '../auth/users.js';
+import { COLS, FROM, GigError, toGig, TS, type Gig, type GigRow } from './repo.js';
+
+export interface ChangeOut {
+  version: number;
+  field: CriticalField;
+  label: string;
+  oldValue: string | null;
+  newValue: string | null;
+  at: string;
+}
+
+export interface TravelLegOut extends TravelLegLite {
+  id: string;
+  travelerUserId: string | null;
+  bookedBy: string | null;
+}
+
+export interface CrewAck {
+  userId: string;
+  name: string | null;
+  role: string;
+  acknowledged: boolean;
+}
+
+export interface DaySheet {
+  gig: Gig;
+  /** The viewer may edit times and details (solo owner or band admin). */
+  canManage: boolean;
+  version: number;
+  timeline: TimelineEntry[];
+  curfew: CurfewMeter;
+  travel: TravelLegOut[];
+  /** Full change history, oldest first. */
+  changes: ChangeOut[];
+  /** What changed since the viewer last acknowledged: one entry per field, showing what they last knew vs now. */
+  pending: { field: CriticalField; label: string; was: string | null; now: string | null }[];
+  ack: { lastAckedVersion: number; needsAck: boolean };
+  /** Managers only: who has acknowledged the latest change (and who needs a phone call). */
+  crew?: CrewAck[];
+}
+
+export interface NewLeg {
+  mode: 'FLIGHT' | 'TRAIN' | 'HOTEL' | 'CAB';
+  travelerUserId?: string;
+  carrierCode?: string;
+  flightNumber?: string;
+  pnr?: string;
+  originIata?: string;
+  destIata?: string;
+  depAt?: string;
+  arrAt?: string;
+  hotelName?: string;
+  confirmationNo?: string;
+  bookedBy?: 'PROMOTER' | 'ARTIST_OOP';
+}
+
+/** Day Sheet reads and acknowledgements. Everything runs under the caller's row-level security. */
+export class DaySheetRepo {
+  constructor(private readonly db: Db) {}
+
+  daySheet(userId: string, gigId: string): Promise<DaySheet> {
+    return this.db.asUser(userId, async (tx) => {
+      const g = await tx.query<GigRow & { can_manage: boolean }>(`SELECT ${COLS}, app.can_manage(g.workspace_id) AS can_manage ${FROM} WHERE g.gig_id = $1`, [gigId]);
+      const row = g.rows[0];
+      if (!row) throw new GigError('NOT_FOUND');
+      const gig = toGig(row);
+
+      const legs = await tx.query<{
+        leg_id: string; mode: TravelLegLite['mode']; carrier_code: string | null; flight_number: string | null; pnr: string | null; origin_iata: string | null;
+        dest_iata: string | null; dep: string | null; arr: string | null; hotel_name: string | null; confirmation_no: string | null; traveler_user_id: string | null; booked_by: string | null;
+      }>(
+        `SELECT leg_id, mode, carrier_code, flight_number, pnr, origin_iata, dest_iata, ${TS('dep_at')} AS dep, ${TS('arr_at')} AS arr, hotel_name, confirmation_no, traveler_user_id, booked_by
+         FROM travel_legs WHERE gig_id = $1 AND (traveler_user_id = $2 OR traveler_user_id IS NULL) ORDER BY dep_at`,
+        [gigId, userId],
+      );
+      const travel: TravelLegOut[] = legs.rows.map((l) => ({
+        id: l.leg_id, mode: l.mode, carrierCode: l.carrier_code, flightNumber: l.flight_number, pnr: l.pnr, originIata: l.origin_iata, destIata: l.dest_iata,
+        depAt: l.dep, arrAt: l.arr, hotelName: l.hotel_name, confirmationNo: l.confirmation_no, travelerUserId: l.traveler_user_id, bookedBy: l.booked_by,
+      }));
+
+      const ch = await tx.query<{ version: number; field: CriticalField; old_value: string | null; new_value: string | null; at: string }>(
+        `SELECT version, field, old_value, new_value, ${TS('at')} AS at FROM gig_changes WHERE gig_id = $1 ORDER BY change_id`,
+        [gigId],
+      );
+      const changes: ChangeOut[] = ch.rows.map((c) => ({ version: c.version, field: c.field, label: FIELD_LABEL[c.field], oldValue: c.old_value, newValue: c.new_value, at: c.at }));
+
+      const last = await tx.query<{ v: number }>(`SELECT COALESCE(max(version), 0)::int AS v FROM gig_acks WHERE gig_id = $1 AND user_id = $2`, [gigId, userId]);
+      const lastAckedVersion = (last.rows[0] as { v: number }).v;
+      const pend = pendingChanges(changes.map((c) => ({ ...c, oldValue: c.oldValue })), lastAckedVersion);
+      const was = changedFields(pend);
+      const latestNew = new Map<string, string | null>();
+      for (const c of pend) latestNew.set(c.field, c.newValue); // pend is oldest → newest, so the last write wins
+      const pending = [...was.entries()].map(([field, v]) => ({ field: field as CriticalField, label: FIELD_LABEL[field as CriticalField], was: v.was, now: latestNew.get(field) ?? null }));
+
+      const sheet: DaySheet = {
+        gig,
+        canManage: row.can_manage,
+        version: row.day_sheet_version,
+        timeline: buildTimeline(gig, travel),
+        curfew: curfewMeter(gig),
+        travel,
+        changes,
+        pending,
+        ack: { lastAckedVersion, needsAck: pending.length > 0 },
+      };
+
+      if (row.can_manage) {
+        const latestChange = changes.reduce((m, c) => Math.max(m, c.version), 0);
+        const crew = await tx.query<{ user_id: string; name: string | null; role_label: string; acked: number }>(
+          `SELECT s.user_id, COALESCE(d.stage_name, d.legal_name) AS name, s.role_label, COALESCE(max(a.version), 0)::int AS acked
+           FROM gig_lineup_splits s
+           LEFT JOIN member_directory d ON d.user_id = s.user_id AND d.workspace_id = s.workspace_id
+           LEFT JOIN gig_acks a ON a.gig_id = s.gig_id AND a.user_id = s.user_id
+           WHERE s.gig_id = $1 AND s.offer_status <> 'DECLINED' GROUP BY s.user_id, d.stage_name, d.legal_name, s.role_label ORDER BY name`,
+          [gigId],
+        );
+        sheet.crew = crew.rows.map((c) => ({ userId: c.user_id, name: c.name, role: c.role_label, acknowledged: c.acked >= latestChange }));
+      }
+      return sheet;
+    });
+  }
+
+  /** "I have read the latest Day Sheet." Idempotent: acknowledging the same version twice changes nothing. */
+  acknowledge(userId: string, gigId: string): Promise<{ version: number }> {
+    return this.db.asUser(userId, async (tx) => {
+      const g = await tx.query<{ workspace_id: string; v: number }>(`SELECT workspace_id, day_sheet_version AS v FROM gigs WHERE gig_id = $1`, [gigId]);
+      const row = g.rows[0];
+      if (!row) throw new GigError('NOT_FOUND');
+      try {
+        await tx.query(`INSERT INTO gig_acks (gig_id, workspace_id, user_id, version) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [gigId, row.workspace_id, userId, row.v]);
+      } catch (e) {
+        if (/row-level security/i.test((e as Error).message)) throw new GigError('FORBIDDEN');
+        throw e;
+      }
+      return { version: row.v };
+    });
+  }
+
+  /** Manual travel entry (US-05.03). Managers only; flight/hotel parsing from tickets arrives with ingestion. */
+  addTravel(userId: string, gigId: string, leg: NewLeg): Promise<TravelLegOut> {
+    return this.db.asUser(userId, async (tx) => {
+      const g = await tx.query<{ workspace_id: string; ok: boolean }>(`SELECT workspace_id, app.can_manage(workspace_id) AS ok FROM gigs WHERE gig_id = $1`, [gigId]);
+      const row = g.rows[0];
+      if (!row) throw new GigError('NOT_FOUND');
+      if (!row.ok) throw new GigError('FORBIDDEN');
+      const r = await tx.query<{ leg_id: string }>(
+        `INSERT INTO travel_legs (gig_id, workspace_id, traveler_user_id, mode, carrier_code, flight_number, pnr, origin_iata, dest_iata, dep_at, arr_at, booked_by, hotel_name, confirmation_no)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING leg_id`,
+        [gigId, row.workspace_id, leg.travelerUserId ?? userId, leg.mode, leg.carrierCode ?? null, leg.flightNumber ?? null, leg.pnr ?? null, leg.originIata ?? null, leg.destIata ?? null,
+         leg.depAt ?? null, leg.arrAt ?? null, leg.bookedBy ?? null, leg.hotelName ?? null, leg.confirmationNo ?? null],
+      );
+      return {
+        id: (r.rows[0] as { leg_id: string }).leg_id, mode: leg.mode, carrierCode: leg.carrierCode ?? null, flightNumber: leg.flightNumber ?? null, pnr: leg.pnr ?? null,
+        originIata: leg.originIata ?? null, destIata: leg.destIata ?? null, depAt: leg.depAt ?? null, arrAt: leg.arrAt ?? null, hotelName: leg.hotelName ?? null,
+        confirmationNo: leg.confirmationNo ?? null, travelerUserId: leg.travelerUserId ?? userId, bookedBy: leg.bookedBy ?? null,
+      };
+    });
+  }
+}

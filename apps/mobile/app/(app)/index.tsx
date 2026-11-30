@@ -133,6 +133,7 @@ export default function CalendarScreen() {
               {behind ? <Muted>Behind “{behind.title}”</Muted> : null}
               {clash ? <Text style={s.clash}>Clash — {clash[0]}</Text> : null}
               {fee ? <Text style={s.fee}>{fee}</Text> : null}
+              {g.status === 'CONFIRMED' ? <Button title="Open Day Sheet" onPress={() => router.push({ pathname: '/daysheet', params: { gigId: g.id } })} secondary /> : null}
               {g.status === 'SECOND_HOLD' ? <Button title="Challenge 1st hold" onPress={() => challenge(g)} secondary /> : null}
               {g.status === 'FIRST_HOLD' || g.status === 'SECOND_HOLD' || g.status === 'INQUIRY' ? (
                 <Button title="Confirm" onPress={() => setStatus(g, 'CONFIRMED')} />

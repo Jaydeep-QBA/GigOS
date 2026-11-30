@@ -1,79 +1,206 @@
-import { formatINR } from '@stageledger/domain';
-import { Linking, ScrollView, StyleSheet, Text, View, Pressable } from 'react-native';
-import { buildDaySheet, formatKg, sampleGig } from '../../src/daysheet';
+import { todayIST } from '@stageledger/domain';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ApiError } from '../../src/auth/api';
+import { useAuth } from '../../src/auth/AuthProvider';
+import type { DaySheet, Gig } from '../../src/calendar/gigs-api';
+import { defaultRange } from '../../src/calendar/viewmodel';
+import { ackSummary, curfewView, describeChange, feeText, rows, subtitle, upcomingConfirmed } from '../../src/daysheet/viewmodel';
 import { colors, radius, space } from '../../src/theme';
+import { Button, ErrorText, Muted } from '../../src/ui/kit';
 
-const kindColor = { TRAVEL: colors.accent, LOGISTICS: colors.textMuted, SHOW: colors.ok, CURFEW: colors.danger } as const;
+const KIND_COLOR = { TRAVEL: colors.accent, LOGISTICS: colors.textMuted, SHOW: colors.ok, CURFEW: colors.danger } as const;
+
+// Last sheet per gig, so a Day Sheet already opened stays readable with no signal. Full offline sync (PowerSync) replaces this.
+const cache = new Map<string, DaySheet>();
 
 export default function DaySheetScreen() {
-  const sheet = buildDaySheet(sampleGig);
-  const b = sheet.baggage;
-  const excess = b.excessGrams > 0;
+  const { gigs: api } = useAuth();
+  const router = useRouter();
+  const params = useLocalSearchParams<{ gigId?: string }>();
+  const [choices, setChoices] = useState<Gig[]>([]);
+  const [gigId, setGigId] = useState<string | undefined>(params.gigId);
+  const [sheet, setSheet] = useState<DaySheet | null>(gigId ? (cache.get(gigId) ?? null) : null);
+  const [loading, setLoading] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [acking, setAcking] = useState(false);
+
+  const load = useCallback(
+    async (wanted?: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const { from, to } = defaultRange(todayIST());
+        const upcoming = upcomingConfirmed(await api.list(from, to), todayIST());
+        setChoices(upcoming);
+        const id = wanted ?? upcoming[0]?.id;
+        setGigId(id);
+        if (id) {
+          const s = await api.daySheet(id);
+          cache.set(id, s);
+          setSheet(s);
+        } else setSheet(null);
+        setOffline(false);
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'NETWORK') {
+          setOffline(true);
+          const cached = wanted ?? gigId ? cache.get((wanted ?? gigId) as string) : undefined;
+          if (cached) setSheet(cached);
+        } else setError('Could not load the Day Sheet. Pull down to try again.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [api, gigId],
+  );
+
+  useFocusEffect(useCallback(() => void load(params.gigId ?? gigId), [params.gigId])); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function acknowledge() {
+    if (!sheet) return;
+    setAcking(true);
+    try {
+      await api.acknowledge(sheet.gig.id);
+      await load(sheet.gig.id);
+    } catch (e) {
+      setError(e instanceof ApiError && e.code === 'NETWORK' ? 'No internet connection. Try again when you are back online.' : 'Could not record that. Please try again.');
+    } finally {
+      setAcking(false);
+    }
+  }
+
+  const list = useMemo(() => (sheet ? rows(sheet) : []), [sheet]);
+  const curfew = sheet ? curfewView(sheet) : null;
+  const acks = sheet?.crew && sheet.crew.length ? ackSummary(sheet.crew) : null;
+  const hasChanges = !!sheet && sheet.changes.length > 0;
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Text style={styles.title}>{sheet.title}</Text>
-      <Text style={styles.subtitle}>{sheet.subtitle}</Text>
-      <Text style={styles.cached}>● Cached offline · works in Airplane Mode</Text>
-
-      <View style={[styles.card, sheet.curfew.setOverrunsCurfew && styles.cardDanger]}>
-        <Text style={styles.cardLabel}>Curfew meter</Text>
-        <Text style={styles.big}>{sheet.curfew.time}</Text>
-        <Text style={styles.muted}>
-          Set window {Math.floor(sheet.curfew.setWindowMinutes / 60)}h {String(sheet.curfew.setWindowMinutes % 60).padStart(2, '0')}m · wrap-up cue{' '}
-          {sheet.curfew.wrapUpCue}
-        </Text>
-      </View>
-
-      <Pressable style={styles.card} onPress={() => Linking.openURL(`tel:${sampleGig.pocPhone}`)} accessibilityRole="button">
-        <Text style={styles.cardLabel}>On-site contact · tap to call</Text>
-        <Text style={styles.value}>{sampleGig.pocName}</Text>
-      </Pressable>
-
-      <View style={styles.card}>
-        <Text style={styles.cardLabel}>Timeline (IST)</Text>
-        {sheet.rows.map((r) => (
-          <View key={r.time + r.label} style={styles.row}>
-            <Text style={[styles.time, { color: kindColor[r.kind] }]}>{r.time.replace(' IST', '')}</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.value}>
-                {r.label} {r.changed && <Text style={styles.changed}> CHANGED</Text>}
+    <ScrollView contentContainerStyle={s.container} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(gigId)} tintColor={colors.accent} />}>
+      {choices.length > 1 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
+          {choices.map((g) => (
+            <Pressable key={g.id} onPress={() => load(g.id)} accessibilityRole="button" accessibilityState={{ selected: g.id === gigId }} style={[s.pill, g.id === gigId && s.pillOn]}>
+              <Text style={s.pillText}>
+                {g.eventDate.slice(8)}/{g.eventDate.slice(5, 7)} · {g.title}
               </Text>
-              {r.detail ? <Text style={styles.muted}>{r.detail}</Text> : null}
-              {r.was ? <Text style={styles.muted}>was {r.was}</Text> : null}
-            </View>
-          </View>
-        ))}
-      </View>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
 
-      <View style={[styles.card, excess && styles.cardWarn]}>
-        <Text style={styles.cardLabel}>Instrument baggage guardrail · {b.carrier}</Text>
-        <Text style={styles.big}>{formatKg(b.checkedGrams)} checked</Text>
-        {excess ? (
-          <Text style={styles.muted}>
-            {formatKg(b.excessGrams)} over the allowance. Pre-pay {formatINR(b.prepaidCost)} online instead of {formatINR(b.airportCost)} at the airport —
-            save {formatINR(b.saving)}.
-          </Text>
-        ) : (
-          <Text style={styles.muted}>Within the check-in allowance.</Text>
-        )}
-      </View>
+      {offline ? <Text style={s.offline}>Offline — showing the last Day Sheet you opened</Text> : null}
+      <ErrorText>{error}</ErrorText>
+
+      {!sheet ? (
+        <Muted>{loading ? 'Loading…' : 'No upcoming confirmed gigs. Confirm a gig on the Calendar and its Day Sheet appears here.'}</Muted>
+      ) : (
+        <>
+          <Text style={s.title}>{sheet.gig.title}</Text>
+          <Text style={s.subtitle}>{subtitle(sheet.gig)}</Text>
+          {sheet.gig.status === 'CANCELLED' ? <Text style={s.cancelled}>This gig has been cancelled</Text> : null}
+          {feeText(sheet.gig) ? <Muted>Fee {feeText(sheet.gig)}</Muted> : null}
+
+          {sheet.pending.length > 0 ? (
+            <View style={s.diff} accessibilityRole="alert">
+              <Text style={s.diffTitle}>Changed since you last checked</Text>
+              {sheet.pending.map((p) => (
+                <Text key={p.field} style={s.diffText}>
+                  {describeChange(p)}
+                </Text>
+              ))}
+              <Button title="Acknowledge" onPress={acknowledge} busy={acking} />
+            </View>
+          ) : hasChanges ? (
+            <Text style={s.ok}>✓ You have acknowledged the latest changes</Text>
+          ) : null}
+
+          {acks ? (
+            <View style={s.card}>
+              <Text style={s.label}>Crew acknowledgements</Text>
+              <Text style={[s.big, acks.waiting.length ? { color: colors.warn } : { color: colors.ok }]}>{acks.label}</Text>
+              {acks.waiting.length ? <Muted>Waiting on {acks.waiting.join(', ')}</Muted> : null}
+            </View>
+          ) : null}
+
+          {curfew?.time ? (
+            <View style={[s.card, curfew.warning && { borderColor: colors.danger }]}>
+              <Text style={s.label}>Curfew meter</Text>
+              <Text style={s.big}>{curfew.time}</Text>
+              <Muted>
+                {[curfew.window ? `Set window ${curfew.window}` : null, curfew.wrapUp ? `wrap-up cue ${curfew.wrapUp}` : null].filter(Boolean).join(' · ')}
+              </Muted>
+              {curfew.warning ? <Text style={s.cancelled}>{curfew.warning}</Text> : null}
+            </View>
+          ) : null}
+
+          {sheet.gig.pocName || sheet.gig.pocPhone ? (
+            <Pressable style={s.card} disabled={!sheet.gig.pocPhone} onPress={() => Linking.openURL(`tel:${sheet.gig.pocPhone}`)} accessibilityRole="button">
+              <Text style={s.label}>On-site contact{sheet.gig.pocPhone ? ' · tap to call' : ''}</Text>
+              <Text style={s.value}>{sheet.gig.pocName ?? sheet.gig.pocPhone}</Text>
+            </Pressable>
+          ) : null}
+
+          <View style={s.card}>
+            <Text style={s.label}>Timeline (IST)</Text>
+            {list.length === 0 ? <Muted>No times set yet.</Muted> : null}
+            {list.map((r, i) => (
+              <View key={i} style={s.row}>
+                <Text style={[s.time, { color: KIND_COLOR[r.kind] }]}>{r.time}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.value}>
+                    {r.label}
+                    {r.was ? <Text style={s.changed}>  CHANGED</Text> : null}
+                  </Text>
+                  {r.detail ? <Muted>{r.detail}</Muted> : null}
+                  {r.was ? <Muted>was {r.was}</Muted> : null}
+                </View>
+              </View>
+            ))}
+          </View>
+
+          {sheet.gig.dressCode || sheet.gig.hospitalityNotes ? (
+            <View style={s.card}>
+              {sheet.gig.dressCode ? (
+                <>
+                  <Text style={s.label}>Dress code</Text>
+                  <Text style={s.value}>{sheet.gig.dressCode}</Text>
+                </>
+              ) : null}
+              {sheet.gig.hospitalityNotes ? (
+                <>
+                  <Text style={[s.label, { marginTop: space.sm }]}>Hospitality</Text>
+                  <Text style={s.value}>{sheet.gig.hospitalityNotes}</Text>
+                </>
+              ) : null}
+            </View>
+          ) : null}
+
+          {sheet.canManage ? <Button title="Edit times & details" onPress={() => router.push({ pathname: '/edit-times', params: { gigId: sheet.gig.id } })} secondary /> : null}
+        </>
+      )}
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({
+const s = StyleSheet.create({
   container: { padding: space.lg, gap: space.md },
+  pill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: colors.surface },
+  pillOn: { backgroundColor: colors.accent },
+  pillText: { color: colors.text, fontWeight: '700', fontSize: 13 },
+  offline: { backgroundColor: colors.surfaceElevated, color: colors.warn, textAlign: 'center', padding: space.sm, fontSize: 12 },
   title: { color: colors.text, fontSize: 24, fontWeight: '800' },
   subtitle: { color: colors.textMuted, fontSize: 14 },
-  cached: { color: colors.ok, fontSize: 12, marginBottom: space.xs },
+  cancelled: { color: colors.danger, fontWeight: '800', fontSize: 14 },
+  ok: { color: colors.ok, fontSize: 12 },
+  diff: { backgroundColor: '#3A2E0B', borderColor: colors.warn, borderWidth: 1, borderRadius: radius.lg, padding: space.lg, gap: space.sm },
+  diffTitle: { color: colors.warn, fontWeight: '800' },
+  diffText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   card: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.lg, padding: space.lg, gap: space.xs },
-  cardDanger: { borderColor: colors.danger },
-  cardWarn: { borderColor: colors.warn },
-  cardLabel: { color: colors.textMuted, fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.6 },
+  label: { color: colors.textMuted, fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.6 },
   big: { color: colors.text, fontSize: 28, fontWeight: '800' },
   value: { color: colors.text, fontSize: 16, fontWeight: '600' },
-  muted: { color: colors.textMuted, fontSize: 13 },
   row: { flexDirection: 'row', gap: space.md, paddingVertical: space.sm },
   time: { width: 56, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
   changed: { color: colors.warn, fontSize: 11, fontWeight: '800' },

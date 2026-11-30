@@ -10,15 +10,16 @@ import {
 import type { Db } from '../auth/users.js';
 
 /** Timestamps and dates are returned as ISO strings regardless of driver, so the JSON contract is stable. */
-const TS = (c: string) => `to_char(${c} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
-const COLS = `
+export const TS = (c: string) => `to_char(${c} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+export const COLS = `
   g.gig_id AS id, g.workspace_id, w.name AS workspace_name, w.type AS workspace_type,
   g.title, g.category, g.status, ${TS('g.hold_expires_at')} AS hold_expires_at,
   to_char(g.event_date, 'YYYY-MM-DD') AS event_date, g.venue_name, g.venue_city_iata AS city_iata, g.venue_state_code AS state_code,
   ${TS('g.load_in_at')} AS load_in_at, ${TS('g.soundcheck_at')} AS soundcheck_at, ${TS('g.set_start_at')} AS set_start_at,
   ${TS('g.set_end_at')} AS set_end_at, ${TS('g.curfew_at')} AS curfew_at,
+  g.poc_name, g.poc_phone, g.dress_code, g.hospitality_notes, g.day_sheet_version,
   f.deal_structure, f.gross_fee_paise::bigint AS gross_fee_paise`;
-const FROM = `FROM gigs g JOIN workspaces w ON w.workspace_id = g.workspace_id LEFT JOIN gig_financials f ON f.gig_id = g.gig_id`;
+export const FROM = `FROM gigs g JOIN workspaces w ON w.workspace_id = g.workspace_id LEFT JOIN gig_financials f ON f.gig_id = g.gig_id`;
 
 export interface GigRow {
   id: string;
@@ -38,6 +39,11 @@ export interface GigRow {
   set_start_at: string | null;
   set_end_at: string | null;
   curfew_at: string | null;
+  poc_name: string | null;
+  poc_phone: string | null;
+  dress_code: string | null;
+  hospitality_notes: string | null;
+  day_sheet_version: number;
   deal_structure: string | null;
   /** null when the viewer is not allowed to see money (crew) — masked by row-level security. */
   gross_fee_paise: string | number | null;
@@ -61,6 +67,11 @@ export interface Gig {
   setStartAt: string | null;
   setEndAt: string | null;
   curfewAt: string | null;
+  pocName: string | null;
+  pocPhone: string | null;
+  dressCode: string | null;
+  hospitalityNotes: string | null;
+  dayVersion: number;
   dealStructure: string | null;
   grossFeePaise: number | null;
   /** The first-hold this second hold sits behind, if any (US-03.04). */
@@ -85,6 +96,11 @@ export const toGig = (r: GigRow): Gig => ({
   setStartAt: r.set_start_at,
   setEndAt: r.set_end_at,
   curfewAt: r.curfew_at,
+  pocName: r.poc_name,
+  pocPhone: r.poc_phone,
+  dressCode: r.dress_code,
+  hospitalityNotes: r.hospitality_notes,
+  dayVersion: r.day_sheet_version,
   dealStructure: r.deal_structure,
   grossFeePaise: r.gross_fee_paise === null ? null : Number(r.gross_fee_paise),
 });
@@ -115,6 +131,41 @@ export interface BlackoutRow {
   endsAt: string;
   reason: string | null;
 }
+
+export interface EditFields {
+  title?: string;
+  venueName?: string;
+  cityIata?: string;
+  stateCode?: string;
+  eventDate?: string;
+  loadInAt?: string;
+  soundcheckAt?: string;
+  setStartAt?: string;
+  setEndAt?: string;
+  curfewAt?: string;
+  pocName?: string;
+  pocPhone?: string;
+  dressCode?: string;
+  hospitalityNotes?: string;
+}
+
+/** API field → column, the GigRow key it is compared against, and (for critical fields) the change-log code. */
+const EDITABLE: Record<string, { col: string; row: keyof GigRow; field?: string; time?: boolean }> = {
+  title: { col: 'title', row: 'title' },
+  venueName: { col: 'venue_name', row: 'venue_name', field: 'VENUE' },
+  cityIata: { col: 'venue_city_iata', row: 'city_iata' },
+  stateCode: { col: 'venue_state_code', row: 'state_code' },
+  eventDate: { col: 'event_date', row: 'event_date', field: 'DATE' },
+  loadInAt: { col: 'load_in_at', row: 'load_in_at', field: 'LOAD_IN', time: true },
+  soundcheckAt: { col: 'soundcheck_at', row: 'soundcheck_at', field: 'SOUNDCHECK', time: true },
+  setStartAt: { col: 'set_start_at', row: 'set_start_at', field: 'SET_START', time: true },
+  setEndAt: { col: 'set_end_at', row: 'set_end_at', field: 'SET_END', time: true },
+  curfewAt: { col: 'curfew_at', row: 'curfew_at', field: 'CURFEW', time: true },
+  pocName: { col: 'poc_name', row: 'poc_name' },
+  pocPhone: { col: 'poc_phone', row: 'poc_phone' },
+  dressCode: { col: 'dress_code', row: 'dress_code' },
+  hospitalityNotes: { col: 'hospitality_notes', row: 'hospitality_notes' },
+};
 
 export class GigError extends Error {
   constructor(
@@ -285,28 +336,43 @@ export class GigRepo {
 
     await tx.query(`UPDATE gigs SET status = $2, updated_at = now(), confirm_override_reason = COALESCE($3, confirm_override_reason) WHERE gig_id = $1`, [id, to, usedOverride]);
     await tx.query(`INSERT INTO gig_status_log (gig_id, workspace_id, from_status, to_status, changed_by, override_reason) VALUES ($1,$2,$3,$4,$5,$6)`, [id, row.workspace_id, row.status, to, userId, usedOverride]);
+    if (to === 'CANCELLED' && row.status === 'CONFIRMED') {
+      const v = await tx.query<{ v: number }>(`UPDATE gigs SET day_sheet_version = day_sheet_version + 1 WHERE gig_id = $1 RETURNING day_sheet_version AS v`, [id]);
+      await tx.query(`INSERT INTO gig_changes (gig_id, workspace_id, version, field, old_value, new_value, changed_by) VALUES ($1,$2,$3,'STATUS',$4,$5,$6)`, [id, row.workspace_id, (v.rows[0] as { v: number }).v, row.status, to, userId]);
+    }
     return warnings;
   }
 
-  /** Edit schedule fields. Critical-field changes bump day_sheet_version (diff broadcast comes with the Day Sheet work). */
-  update(userId: string, id: string, patch: Partial<Pick<NewGig, 'title' | 'venueName' | 'cityIata' | 'stateCode' | 'loadInAt' | 'soundcheckAt' | 'setStartAt' | 'setEndAt' | 'curfewAt' | 'eventDate'>>): Promise<Gig> {
-    const map: Record<string, string> = { title: 'title', venueName: 'venue_name', cityIata: 'venue_city_iata', stateCode: 'venue_state_code', loadInAt: 'load_in_at', soundcheckAt: 'soundcheck_at', setStartAt: 'set_start_at', setEndAt: 'set_end_at', curfewAt: 'curfew_at', eventDate: 'event_date' };
-    const critical = new Set(['loadInAt', 'soundcheckAt', 'setStartAt', 'setEndAt', 'curfewAt', 'venueName', 'eventDate']);
+  /**
+   * Edit a gig. Every change to a critical field (times, venue, date) is recorded as a before → after row and bumps
+   * day_sheet_version once per save, so crew can be shown exactly what changed (US-04.05). Non-critical edits
+   * (title, contact, dress code…) change nothing for the crew and do not bump the version.
+   */
+  update(userId: string, id: string, patch: EditFields): Promise<Gig> {
     return this.db.asUser(userId, async (tx) => {
       await this.assertCanManage(tx, id);
+      const cur = (await tx.query<GigRow>(`SELECT ${COLS} ${FROM} WHERE g.gig_id = $1`, [id])).rows[0] as GigRow;
       const sets: string[] = [];
       const vals: unknown[] = [id];
-      let bump = false;
-      for (const [k, v] of Object.entries(patch)) {
-        if (v === undefined || !map[k]) continue;
-        vals.push(v);
-        sets.push(`${map[k]} = $${vals.length}`);
-        if (critical.has(k)) bump = true;
+      const changes: { field: string; oldV: string | null; newV: string | null }[] = [];
+      for (const [k, raw] of Object.entries(patch)) {
+        const meta = EDITABLE[k];
+        if (raw === undefined || !meta) continue;
+        const value = meta.time ? new Date(raw as string).toISOString() : (raw as string);
+        const before = cur[meta.row] as string | null;
+        if (before === value) continue;
+        vals.push(value);
+        sets.push(`${meta.col} = $${vals.length}`);
+        if (meta.field) changes.push({ field: meta.field, oldV: before, newV: value });
       }
       if (!sets.length) return this.getInTx(tx, id);
-      if (bump) sets.push('day_sheet_version = day_sheet_version + 1');
+      if (changes.length) sets.push('day_sheet_version = day_sheet_version + 1');
       sets.push('updated_at = now()');
-      await tx.query(`UPDATE gigs SET ${sets.join(', ')} WHERE gig_id = $1`, vals);
+      const up = await tx.query<{ v: number }>(`UPDATE gigs SET ${sets.join(', ')} WHERE gig_id = $1 RETURNING day_sheet_version AS v`, vals);
+      const version = (up.rows[0] as { v: number }).v;
+      for (const c of changes) {
+        await tx.query(`INSERT INTO gig_changes (gig_id, workspace_id, version, field, old_value, new_value, changed_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [id, cur.workspace_id, version, c.field, c.oldV, c.newV, userId]);
+      }
       return this.getInTx(tx, id);
     });
   }

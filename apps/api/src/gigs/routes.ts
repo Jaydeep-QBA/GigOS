@@ -2,10 +2,12 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { userFromRequest } from '../auth/guard.js';
 import type { TokenService } from '../auth/tokens.js';
+import { DaySheetRepo } from './daysheet.js';
 import { GigError, type GigRepo } from './repo.js';
 
 export interface GigDeps {
   gigs: GigRepo;
+  daySheets: DaySheetRepo;
   tokens: TokenService;
   now?: () => number;
 }
@@ -50,6 +52,10 @@ const patchGig = z
     setStartAt: instant,
     setEndAt: instant,
     curfewAt: instant,
+    pocName: z.string().max(120),
+    pocPhone: z.string().max(30),
+    dressCode: z.string().max(200),
+    hospitalityNotes: z.string().max(1000),
   })
   .partial();
 
@@ -101,6 +107,34 @@ export function registerGigRoutes(app: FastifyInstance, d: GigDeps): void {
 
   app.patch('/gigs/:id', (req, reply) =>
     guarded(req, reply, async (u) => ({ gig: await d.gigs.update(u, idOf(req), patchGig.parse(req.body)) })),
+  );
+
+  app.get('/gigs/:id/daysheet', (req, reply) => guarded(req, reply, async (u) => d.daySheets.daySheet(u, idOf(req))));
+
+  // "I have read the latest Day Sheet" (US-04.06). Idempotent.
+  app.post('/gigs/:id/ack', (req, reply) => guarded(req, reply, async (u) => d.daySheets.acknowledge(u, idOf(req))));
+
+  // Manual travel entry (US-05.03).
+  app.post('/gigs/:id/travel', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      const b = z
+        .object({
+          mode: z.enum(['FLIGHT', 'TRAIN', 'HOTEL', 'CAB']),
+          travelerUserId: uuid.optional(),
+          carrierCode: z.string().max(3).optional(),
+          flightNumber: z.string().max(10).optional(),
+          pnr: z.string().max(10).optional(),
+          originIata: iata.optional(),
+          destIata: iata.optional(),
+          depAt: instant.optional(),
+          arrAt: instant.optional(),
+          hotelName: z.string().max(200).optional(),
+          confirmationNo: z.string().max(40).optional(),
+          bookedBy: z.enum(['PROMOTER', 'ARTIST_OOP']).optional(),
+        })
+        .parse(req.body);
+      return reply.code(201).send({ leg: await d.daySheets.addTravel(u, idOf(req), b) });
+    }),
   );
 
   app.post('/gigs/:id/status', (req, reply) =>
