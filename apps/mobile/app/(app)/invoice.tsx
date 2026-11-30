@@ -1,0 +1,157 @@
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { todayIST, formatDateIN, formatINR } from '@stageledger/domain';
+import { useAuth } from '../../src/auth/AuthProvider';
+import { serverMessage, type InvoiceDetail } from '../../src/invoicing/api';
+import { rupeesToPaise } from '../../src/band/form';
+import { buildPayment, type PaymentForm } from '../../src/invoicing/form';
+import { invoiceView, paymentOutcome } from '../../src/invoicing/viewmodel';
+import { colors, radius, space } from '../../src/theme';
+import { Button, ErrorText, Field, Muted, Title } from '../../src/ui/kit';
+
+/** An issued invoice: PDF to share, payments with the TDS check, and credit notes (US-07.09–07.11, 07.15, 08.02). */
+export default function InvoiceScreen() {
+  const { invoicing } = useAuth();
+  const router = useRouter();
+  const { invoiceId } = useLocalSearchParams<{ invoiceId: string; workspaceId?: string }>();
+  const [detail, setDetail] = useState<InvoiceDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'warn' } | null>(null);
+  const [pay, setPay] = useState<PaymentForm | null>(null);
+  const [payErrors, setPayErrors] = useState<Partial<Record<keyof PaymentForm, string>>>({});
+  const [credit, setCredit] = useState<{ reason: string; amount: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setDetail(await invoicing.invoice(invoiceId));
+    } catch (e) {
+      setError(serverMessage(e, 'Could not load this invoice.'));
+    }
+  }, [invoicing, invoiceId]);
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
+
+  async function share() {
+    if (!detail) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const bytes = await invoicing.pdf(invoiceId);
+      const file = new File(Paths.cache, `${detail.invoice.number.replace(/[^A-Za-z0-9._-]/g, '_')}.pdf`);
+      if (file.exists) file.delete();
+      file.create();
+      file.write(bytes);
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', dialogTitle: detail.invoice.number });
+      else setError('Sharing is not available on this device.');
+    } catch (e) {
+      setError(serverMessage(e, 'Could not prepare the PDF.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function record() {
+    if (!pay) return;
+    const r = buildPayment(pay);
+    if (!r.ok) return setPayErrors(r.errors);
+    setPayErrors({});
+    setBusy(true);
+    try {
+      const res = await invoicing.recordPayment(invoiceId, r.payload);
+      setNotice(paymentOutcome(res));
+      setPay(null);
+      await load();
+    } catch (e) {
+      setError(serverMessage(e, 'The payment could not be recorded.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function issueCredit() {
+    if (credit === null) return;
+    if (!credit.reason.trim()) return setError('Say why you are issuing a credit note.');
+    const part = credit.amount.trim() ? rupeesToPaise(credit.amount) : undefined;
+    if (part === null || part === 0) return setError('Enter the credit amount in rupees, or leave it empty to credit everything.');
+    setError(null);
+    setBusy(true);
+    try {
+      const cn = await invoicing.creditNote(invoiceId, { reason: credit.reason.trim(), creditTaxablePaise: part });
+      setCredit(null);
+      router.replace({ pathname: '/invoice', params: { invoiceId: cn.id } });
+    } catch (e) {
+      setError(serverMessage(e, 'The credit note could not be issued.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!detail) return <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: space.xl }}><ErrorText>{error}</ErrorText><Muted>Loading…</Muted></ScrollView>;
+  const v = invoiceView(detail.invoice);
+  const tone = v.tone === 'ok' ? colors.ok : v.tone === 'danger' ? colors.danger : v.tone === 'warn' ? colors.warn : colors.border;
+  return (
+    <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: space.xl, gap: space.lg }} keyboardShouldPersistTaps="handled">
+      <Title>{v.title}</Title>
+      <Muted>{[detail.invoice.client.name, detail.invoice.gigTitle, `Issued ${formatDateIN(detail.invoice.date)}`].filter(Boolean).join(' · ')}</Muted>
+      <View style={[s.card, { borderColor: tone }]}>
+        <Text style={s.status}>{v.status}</Text>
+        {v.rows.map((r) => (
+          <View key={r.label} style={s.row}>
+            <Text style={[s.text, r.strong ? s.strong : null]}>{r.label}</Text>
+            <Text style={[s.text, r.strong ? s.strong : null]}>{r.value}</Text>
+          </View>
+        ))}
+        {detail.invoice.kind !== 'CREDIT_NOTE' ? <Muted>Due {formatDateIN(detail.invoice.dueDate)}</Muted> : null}
+        {detail.invoice.reason ? <Muted>Reason: {detail.invoice.reason}</Muted> : null}
+        {v.overdueLine ? <Text style={{ color: tone, fontWeight: '700' }}>{v.overdueLine}</Text> : null}
+      </View>
+      {notice ? <Text style={{ color: notice.tone === 'ok' ? colors.ok : colors.warn }}>{notice.text}</Text> : null}
+      <ErrorText>{error}</ErrorText>
+      <Button title="Share PDF" onPress={share} busy={busy} />
+
+      {detail.payments.length ? (
+        <View style={s.card}>
+          <Text style={s.status}>Payments</Text>
+          {detail.payments.map((p) => (
+            <Muted key={p.id}>{`${formatDateIN(p.receivedOn)} · ${formatINR(p.creditPaise)}${p.tdsPaise ? ` + TDS ${formatINR(p.tdsPaise)}` : ''}${p.utr ? ` · ${p.utr}` : ''}`}</Muted>
+          ))}
+        </View>
+      ) : null}
+
+      {v.canRecordPayment && !pay ? <Button title="Record a payment" secondary onPress={() => setPay({ credit: '', tds: '', dateInput: '', utr: '' })} /> : null}
+      {pay ? (
+        <View style={{ gap: space.md }}>
+          <Field label="Amount that reached your bank (₹)" keyboardType="decimal-pad" value={pay.credit} onChangeText={(x) => setPay({ ...pay, credit: x })} error={payErrors.credit} />
+          <Muted>If the client deducted TDS, we work it out for you when this clears the invoice.</Muted>
+          <Field label="TDS deducted (₹, optional)" keyboardType="decimal-pad" value={pay.tds} onChangeText={(x) => setPay({ ...pay, tds: x })} error={payErrors.tds} />
+          <Field label="Date received" placeholder={formatDateIN(todayIST())} value={pay.dateInput} onChangeText={(x) => setPay({ ...pay, dateInput: x })} error={payErrors.dateInput} />
+          <Field label="UTR / reference (optional)" autoCapitalize="characters" value={pay.utr} onChangeText={(x) => setPay({ ...pay, utr: x })} error={payErrors.utr} />
+          <Button title="Save payment" onPress={record} busy={busy} />
+          <Button title="Cancel" secondary onPress={() => setPay(null)} />
+        </View>
+      ) : null}
+
+      {v.canCredit && credit === null ? <Button title="Issue a credit note" secondary onPress={() => setCredit({ reason: '', amount: '' })} /> : null}
+      {credit !== null ? (
+        <View style={{ gap: space.md }}>
+          <Muted>A credit note reduces what the client owes. GST is credited in proportion.</Muted>
+          <Field label="Reason" value={credit.reason} onChangeText={(x) => setCredit({ ...credit, reason: x })} />
+          <Field label="Amount before GST (₹) — empty credits everything" keyboardType="decimal-pad" value={credit.amount} onChangeText={(x) => setCredit({ ...credit, amount: x })} />
+          <Button title="Issue credit note" onPress={issueCredit} busy={busy} />
+          <Button title="Cancel" secondary onPress={() => setCredit(null)} />
+        </View>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+const s = StyleSheet.create({
+  card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: space.lg, gap: space.sm },
+  status: { color: colors.textMuted, fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
+  row: { flexDirection: 'row', justifyContent: 'space-between', gap: space.md },
+  text: { color: colors.text, fontSize: 14 },
+  strong: { fontWeight: '800', fontSize: 16 },
+});

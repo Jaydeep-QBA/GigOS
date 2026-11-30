@@ -5,7 +5,10 @@ import { MemoryRefreshStore, TokenService } from './auth/tokens.js';
 import { UserRepo } from './auth/users.js';
 import { DaySheetRepo } from './gigs/daysheet.js';
 import { GigRepo } from './gigs/repo.js';
+import { SecretBox } from './crypto/secretbox.js';
 import { FinanceRepo } from './finance/repo.js';
+import { ClientRepo, TaxProfileRepo } from './invoicing/profile.js';
+import { InvoiceService } from './invoicing/service.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
 import { consolePush, consoleSms, consoleWhatsApp } from './notify/senders.js';
@@ -27,6 +30,11 @@ const devWorkspace = process.env['DEV_WORKSPACE_ID'] ?? '00000000-0000-0000-0000
 const tokens = new TokenService(new MemoryRefreshStore(), { secret: process.env['JWT_SECRET'] ?? 'dev-only-jwt-secret-change-me-0123456789' });
 
 const evidenceStore = new FileEvidenceStore(process.env['EVIDENCE_DIR'] ?? '.evidence-local');
+
+// PAN and bank details are encrypted before they reach the database. The dev key below is for local use only; production
+// unwraps a KMS data key at start-up (NFR-03).
+const box = new SecretBox(process.env['FIELD_ENCRYPTION_KEY'] ?? '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', process.env['FIELD_HASH_KEY'] ?? '0f1e2d3c4b5a69788796a5b4c3d2e1f0');
+const profiles = new TaxProfileRepo(db, box);
 
 const app = buildServer({
   store: evidenceStore,
@@ -51,6 +59,7 @@ const app = buildServer({
   devices: { db, tokens },
   workspaces: { workspaces: new WorkspaceRepo(db), lineup: new LineupRepo(db), tokens },
   finance: { finance: new FinanceRepo(db, evidenceStore), tokens },
+  invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens },
 });
 
 // Delivery worker: in dev it prints alerts instead of sending them. Production runs it as its own process with real senders.

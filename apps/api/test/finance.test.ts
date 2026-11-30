@@ -109,7 +109,12 @@ describe('approving and withdrawing', () => {
   it('an expense already on an invoice cannot be changed', async () => {
     const t = await setup();
     const id = (await t.exp('meera', cab)).json().expense.id;
-    await t.pg.exec(`UPDATE expenses SET billed_invoice_id = '${'22222222-2222-4222-8222-222222222222'}' WHERE expense_id = '${id}'`);
+    // an expense can only be marked billed against a real invoice (foreign key)
+    const inv = '22222222-2222-4222-8222-222222222222';
+    await t.pg.exec(`INSERT INTO clients_promoters (client_id, workspace_id, entity_name) VALUES ('33333333-3333-4333-8333-333333333333', '${WB}', 'Client');
+      INSERT INTO invoices (invoice_id, gig_id, workspace_id, client_id, fy_code, invoice_number, invoice_date, invoice_type, document_title, sac_code, pos_state_code, taxable_paise, gross_total_paise, net_receivable_paise, due_date, status)
+      VALUES ('${inv}', '${t.gig}', '${WB}', '33333333-3333-4333-8333-333333333333', '2026-27', 'INV-2026-27/001', '2026-12-01', 'FULL', 'TAX_INVOICE', '999631', '27', 1, 1, 1, '2027-01-01', 'ISSUED');
+      UPDATE expenses SET billed_invoice_id = '${inv}' WHERE expense_id = '${id}';`);
     expect((await t.call('meera', 'POST', `/expenses/${id}/review`, { decision: 'REJECTED' })).statusCode).toBe(400);
     expect((await t.call('meera', 'DELETE', `/expenses/${id}`)).statusCode).toBe(404);
   });

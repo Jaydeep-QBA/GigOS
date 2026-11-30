@@ -1,0 +1,223 @@
+import { ApiError, createHttp, type FetchLike } from '../auth/api';
+
+export type GstStatus = 'UNREGISTERED' | 'REGULAR' | 'COMPOSITION';
+
+export interface TaxProfile {
+  legalName: string;
+  tradeName: string | null;
+  address: string;
+  stateCode: string;
+  gstStatus: GstStatus;
+  gstin: string | null;
+  panMasked: string;
+  udyamNumber: string | null;
+  udyamRegDate: string | null;
+  upiVpa: string | null;
+  bank: { last4: string; ifsc: string } | null;
+}
+
+export interface TaxProfilePayload {
+  legalName: string;
+  address: string;
+  stateCode: string;
+  gstStatus: GstStatus;
+  gstin?: string;
+  pan: string;
+  udyamNumber?: string;
+  udyamRegDate?: string;
+  upiVpa?: string;
+  bank?: { accountName: string; accountNumber: string; ifsc: string };
+}
+
+export interface Client {
+  id: string;
+  entityName: string;
+  contactName: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  gstin: string | null;
+  registeredStateCode: string | null;
+  isRegisteredB2b: boolean;
+  tan: string | null;
+}
+
+export interface ClientPayload {
+  entityName: string;
+  address?: string;
+  gstin?: string;
+  tan?: string;
+}
+
+export type InvoiceKind = 'FULL' | 'ADVANCE' | 'BALANCE';
+
+export interface InvoiceRequest {
+  kind: InvoiceKind;
+  advancePercent?: number;
+  expenseIds?: string[];
+  invoiceDate?: string;
+  agreedCreditDays?: number | null;
+}
+
+export interface PreviewExpense {
+  id: string;
+  description: string;
+  amountPaise: number;
+  claimed: 'INCIDENTAL_TAXABLE' | 'PURE_AGENT_RULE33';
+  treatment: 'INCIDENTAL_TAXABLE' | 'PURE_AGENT_RULE33';
+  problems: string[];
+  hasAuthorization: boolean;
+}
+
+export interface InvoicePreview {
+  invoice: {
+    documentTitle: string;
+    supplyType: 'INTRA_STATE' | 'INTER_STATE';
+    placeOfSupply: { stateCode: string };
+    taxableValue: number;
+    cgst: number;
+    sgst: number;
+    igst: number;
+    pureAgentTotal: number;
+    grossTotal: number;
+    netReceivable: number;
+    dueDate: string;
+    tds: { applies: boolean; amount: number; rateBps?: number; reason?: string };
+    msme: { eligible: boolean; reason?: string };
+    payment: { primary: string; showQr: boolean };
+    notes: string[];
+  };
+  supplier: { name: string; gstStatus: string; stateCode: string };
+  client: { id: string; name: string; gstin: string | null };
+  gig: { id: string; title: string; eventDate: string };
+  invoiceDate: string;
+  expenses: PreviewExpense[];
+  unbilledNotIncluded: number;
+  warnings: string[];
+}
+
+export interface Invoice {
+  id: string;
+  number: string;
+  kind: string;
+  status: string;
+  title: string;
+  date: string;
+  dueDate: string;
+  gigId: string | null;
+  gigTitle: string | null;
+  client: { id: string; name: string };
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  pureAgentPaise: number;
+  grossPaise: number;
+  expectedTdsPaise: number;
+  netReceivablePaise: number;
+  settledPaise: number;
+  outstandingPaise: number;
+  msmeEligible: boolean;
+  overdue: { state: 'NOT_DUE' | 'OVERDUE' | 'MSME_BREACH'; daysOverdue: number; interestPaise: number } | null;
+  originalInvoiceId: string | null;
+  reason: string | null;
+}
+
+export interface InvoiceDetail {
+  invoice: Invoice;
+  payments: { id: string; creditPaise: number; tdsPaise: number; receivedOn: string; utr: string | null; method: string; tdsCheck: string | null }[];
+}
+
+export interface PaymentResult {
+  status: 'PARTIALLY_PAID' | 'PAID';
+  settledPaise: number;
+  outstandingPaise: number;
+  tdsPaise: number;
+  tdsCheck: { status: string; message: string; differencePaise: number } | null;
+}
+
+export interface Register {
+  invoices: Invoice[];
+  totals: { taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; pureAgentPaise: number; grossPaise: number; outstandingPaise: number };
+}
+
+export interface TaxStatus {
+  fyCode: string;
+  turnoverPaise: number;
+  thresholdPaise: number;
+  percent: number;
+  level: string;
+  gstStatus: string;
+}
+
+/** The server's own words for a refusal ("Complete your tax profile before invoicing"), else a fallback. */
+export function serverMessage(e: unknown, fallback: string): string {
+  if (e instanceof ApiError) {
+    if (e.code === 'NETWORK') return 'No internet connection.';
+    const m = (e.details as { message?: string } | null | undefined)?.message;
+    if (m && e.code !== 'UNKNOWN') return m;
+  }
+  return fallback;
+}
+
+/** Where an authorisation screenshot or PDF comes from. Injected so upload logic is testable without a phone. */
+export interface FileReader {
+  read(uri: string): Promise<{ body: unknown; contentType: string }>;
+}
+
+export function createInvoicingApi(baseUrl: string, getToken: () => Promise<string | null>, fetchImpl?: FetchLike, reader?: FileReader) {
+  const call = createHttp(baseUrl, fetchImpl, getToken);
+  const f = fetchImpl ?? (fetch as unknown as FetchLike);
+  const qs = (r: { from?: string; to?: string }) => {
+    const p = [r.from ? `from=${r.from}` : '', r.to ? `to=${r.to}` : ''].filter(Boolean).join('&');
+    return p ? `?${p}` : '';
+  };
+
+  /** The signed PDF as raw bytes, fetched with the sign-in token (it is not a public link). */
+  async function pdf(id: string): Promise<Uint8Array> {
+    const token = await getToken();
+    let res;
+    try {
+      res = await f(`${baseUrl}/invoices/${id}/pdf`, { method: 'GET', headers: token ? { authorization: `Bearer ${token}` } : {} });
+    } catch {
+      throw new ApiError('NETWORK');
+    }
+    if (res.status < 200 || res.status >= 300) throw new ApiError('UNKNOWN');
+    return new Uint8Array(await (res as unknown as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer());
+  }
+
+  /** The client's written authorisation for an expense (Rule 33): sent as raw bytes. */
+  async function uploadAuthorization(expenseId: string, uri: string): Promise<void> {
+    if (!reader) throw new ApiError('UNKNOWN');
+    const file = await reader.read(uri);
+    const token = await getToken();
+    let res;
+    try {
+      res = await f(`${baseUrl}/expenses/${expenseId}/authorization`, { method: 'PUT', headers: { 'content-type': file.contentType, ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: file.body as string });
+    } catch {
+      throw new ApiError('NETWORK');
+    }
+    if (res.status >= 200 && res.status < 300) return;
+    const json = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
+  }
+
+  return {
+    uploadAuthorization,
+    taxProfile: (ws: string) => call<{ profile: TaxProfile | null }>('GET', `/workspaces/${ws}/tax-profile`).then((r) => r.profile),
+    saveTaxProfile: (ws: string, p: TaxProfilePayload) => call<void>('PUT', `/workspaces/${ws}/tax-profile`, p),
+    taxStatus: (ws: string) => call<TaxStatus>('GET', `/workspaces/${ws}/tax-status`),
+    clients: (ws: string) => call<{ clients: Client[] }>('GET', `/workspaces/${ws}/clients`).then((r) => r.clients),
+    addClient: (ws: string, c: ClientPayload) => call<{ client: Client }>('POST', `/workspaces/${ws}/clients`, c).then((r) => r.client),
+    assignClient: (gigId: string, clientId: string) => call<void>('PUT', `/gigs/${gigId}/client`, { clientId }),
+    preview: (gigId: string, r: InvoiceRequest) => call<InvoicePreview>('POST', `/gigs/${gigId}/invoices/preview`, r),
+    issue: (gigId: string, r: InvoiceRequest) => call<{ invoice: Invoice }>('POST', `/gigs/${gigId}/invoices`, r).then((x) => x.invoice),
+    invoice: (id: string) => call<InvoiceDetail>('GET', `/invoices/${id}`),
+    pdf,
+    recordPayment: (id: string, p: { creditPaise: number; tdsPaise?: number; receivedOn: string; utr?: string; method?: string }) => call<PaymentResult>('POST', `/invoices/${id}/payments`, p),
+    creditNote: (id: string, p: { reason: string; creditTaxablePaise?: number }) => call<{ invoice: Invoice }>('POST', `/invoices/${id}/credit-note`, p).then((x) => x.invoice),
+    register: (ws: string, range: { from?: string; to?: string } = {}) => call<Register>('GET', `/workspaces/${ws}/invoices${qs(range)}`),
+  };
+}
+
+export type InvoicingApi = ReturnType<typeof createInvoicingApi>;

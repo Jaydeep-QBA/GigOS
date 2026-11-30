@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { createBandApi, type BandApi } from '../band/api';
 import { createGigsApi, type GigsApi } from '../calendar/gigs-api';
 import { createFinanceApi, type FinanceApi } from '../finance/api';
+import { createInvoicingApi, type InvoicingApi } from '../invoicing/api';
 import { createAuthApi, createHttp, type AuthApi } from './api';
 import { SessionManager, type KeyValueStore, type SessionState } from './session';
 import type { Lang } from './strings';
@@ -24,6 +25,7 @@ interface AuthContextValue {
   band: BandApi;
   /** Expenses, receipts, travel, gear, baggage and the deal P&L. */
   finance: FinanceApi;
+  invoicing: InvoicingApi;
   /** Authenticated JSON call for features that do not have their own client yet (e.g. device registration). */
   http: ReturnType<typeof createHttp>;
   session: SessionManager;
@@ -50,6 +52,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }),
     [session],
   );
+  const invoicing = useMemo(
+    () =>
+      createInvoicingApi(API_URL, () => session.getAccessToken(), undefined, {
+        read: async (uri) => {
+          const blob = await (await fetch(uri)).blob();
+          return { body: blob, contentType: blob.type || 'image/jpeg' };
+        },
+      }),
+    [session],
+  );
   const http = useMemo(() => createHttp(API_URL, undefined, () => session.getAccessToken()), [session]);
   const [state, setState] = useState<SessionState>(session.current);
   const [lang, setLang] = useState<Lang>('en');
@@ -60,7 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return off;
   }, [session]);
 
-  return <Ctx.Provider value={{ api, gigs, band, finance, http, session, state, lang, setLang }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ api, gigs, band, finance, invoicing, http, session, state, lang, setLang }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

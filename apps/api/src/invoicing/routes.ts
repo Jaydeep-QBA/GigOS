@@ -1,0 +1,161 @@
+import { createHash } from 'node:crypto';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { userFromRequest } from '../auth/guard.js';
+import type { TokenService } from '../auth/tokens.js';
+import type { Db } from '../auth/users.js';
+import { sha256Hex, type EvidenceStore } from '../evidence.js';
+import { MAX_RECEIPT_BYTES, sniffReceipt } from '../finance/repo.js';
+import { mapDbError, WsError } from '../workspaces/repo.js';
+import { ClientRepo, TaxProfileRepo } from './profile.js';
+import type { InvoiceService } from './service.js';
+
+export interface InvoicingDeps {
+  db: Db;
+  store: EvidenceStore;
+  profiles: TaxProfileRepo;
+  clients: ClientRepo;
+  invoices: InvoiceService;
+  tokens: TokenService;
+  now?: () => number;
+}
+
+const uuid = z.string().uuid();
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const STATUS = { NOT_FOUND: 404, FORBIDDEN: 403, INVALID: 400, ALREADY_MEMBER: 409, DUPLICATE_INVITE: 409, CA_SEAT_TAKEN: 409, LAST_ADMIN: 409, INVITE_INVALID: 409, DUPLICATE: 409 } as const;
+
+const profileBody = z.object({
+  legalName: z.string().trim().min(1).max(200),
+  tradeName: z.string().trim().max(200).optional(),
+  address: z.string().trim().min(1).max(500),
+  stateCode: z.string().regex(/^\d{2}$/),
+  gstStatus: z.enum(['UNREGISTERED', 'REGULAR', 'COMPOSITION']),
+  gstin: z.string().max(15).optional(),
+  pan: z.string().min(10).max(10),
+  udyamNumber: z.string().max(30).optional(),
+  udyamRegDate: date.optional(),
+  upiVpa: z.string().max(100).optional(),
+  bank: z.object({ accountName: z.string().trim().min(1).max(100), accountNumber: z.string().max(20), ifsc: z.string().max(11) }).optional(),
+});
+
+const clientBody = z.object({
+  entityName: z.string().trim().min(1).max(200),
+  contactName: z.string().trim().max(100).optional(),
+  phone: z.string().trim().max(30).optional(),
+  email: z.string().trim().max(200).optional(),
+  address: z.string().trim().max(500).optional(),
+  gstin: z.string().trim().max(15).optional(),
+  tan: z.string().trim().max(10).optional(),
+  pan: z.string().trim().max(10).optional(),
+});
+
+const invoiceBody = z.object({
+  kind: z.enum(['FULL', 'ADVANCE', 'BALANCE']),
+  advancePercent: z.number().gt(0).lt(100).optional(),
+  expenseIds: z.array(uuid).max(100).optional(),
+  invoiceDate: date.optional(),
+  agreedCreditDays: z.number().int().min(0).max(365).nullable().optional(),
+  tdsNature: z.enum(['PROFESSIONAL', 'TECHNICAL', 'CONTRACT_INDIVIDUAL', 'CONTRACT_OTHER', 'NONE']).optional(),
+});
+
+export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps): void {
+  const clock = () => (d.now ? d.now() : Date.now());
+  const param = (req: FastifyRequest, k = 'id') => uuid.parse((req.params as Record<string, string>)[k]);
+
+  async function guarded(req: FastifyRequest, reply: FastifyReply, fn: (userId: string) => Promise<unknown>) {
+    const userId = await userFromRequest(req, d.tokens, clock());
+    if (!userId) return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Sign in' });
+    try {
+      return await fn(userId);
+    } catch (e) {
+      if (e instanceof WsError) return reply.code(STATUS[e.code]).send({ error: e.code, message: e.message });
+      if (e instanceof z.ZodError) return reply.code(400).send({ error: 'INVALID_REQUEST', message: 'Invalid request' });
+      throw e;
+    }
+  }
+
+  // Supplier tax profile (per workspace). Reading returns PAN and bank details masked.
+  app.get('/workspaces/:id/tax-profile', (req, reply) => guarded(req, reply, async (u) => ({ profile: await d.profiles.get(u, param(req)) })));
+  app.put('/workspaces/:id/tax-profile', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      await d.profiles.put(u, param(req), profileBody.parse(req.body));
+      return reply.code(204).send();
+    }),
+  );
+  app.get('/workspaces/:id/tax-status', (req, reply) => guarded(req, reply, (u) => d.invoices.taxStatus(u, param(req))));
+
+  // Clients
+  app.get('/workspaces/:id/clients', (req, reply) => guarded(req, reply, async (u) => ({ clients: await d.clients.list(u, param(req)) })));
+  app.post('/workspaces/:id/clients', (req, reply) => guarded(req, reply, async (u) => reply.code(201).send({ client: await d.clients.create(u, param(req), clientBody.parse(req.body)) })));
+  app.put('/workspaces/:id/clients/:clientId', (req, reply) => guarded(req, reply, async (u) => ({ client: await d.clients.update(u, param(req), param(req, 'clientId'), clientBody.parse(req.body)) })));
+  app.put('/gigs/:id/client', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      await d.clients.assign(u, param(req), z.object({ clientId: uuid }).parse(req.body).clientId);
+      return reply.code(204).send();
+    }),
+  );
+
+  // The client's written authorisation for an expense (Rule 33 condition 1): uploaded as raw bytes, hashed, linked.
+  app.put('/expenses/:id/authorization', { bodyLimit: MAX_RECEIPT_BYTES }, (req, reply) =>
+    guarded(req, reply, async (u) => {
+      if (!Buffer.isBuffer(req.body)) throw new WsError('INVALID', 'Send the file as the request body');
+      const bytes = req.body;
+      const type = sniffReceipt(bytes);
+      if (!type) throw new WsError('INVALID', 'Send a photo, screenshot or PDF of the client’s email or message');
+      const exp = await d.db.asUser(u, (tx) => tx.query<{ workspace_id: string; ok: boolean }>(`SELECT workspace_id, app.can_manage(workspace_id) AS ok FROM expenses WHERE expense_id = $1`, [param(req)]));
+      if (!exp.rows[0]) throw new WsError('NOT_FOUND');
+      if (!exp.rows[0].ok) throw new WsError('FORBIDDEN');
+      const sha = sha256Hex(bytes);
+      const key = `authorizations/${exp.rows[0].workspace_id}/${param(req)}/${sha}`;
+      await d.store.putOnce(key, bytes);
+      await d.db.asUser(u, (tx) => tx.query(`SELECT app.attach_authorization($1, $2, $3, $4, $5)`, [param(req), key, sha, type, bytes.length])).catch((e) => {
+        if (/AUTH_FORBIDDEN/.test((e as Error).message)) throw new WsError('FORBIDDEN');
+        return mapDbError(e);
+      });
+      return reply.code(201).send({ sha256: sha, contentType: type });
+    }),
+  );
+
+  // Invoices
+  app.post('/gigs/:id/invoices/preview', (req, reply) => guarded(req, reply, (u) => d.invoices.preview(u, param(req), invoiceBody.parse(req.body))));
+  app.post('/gigs/:id/invoices', (req, reply) => guarded(req, reply, async (u) => reply.code(201).send(await d.invoices.issue(u, param(req), invoiceBody.parse(req.body)))));
+  app.get('/invoices/:id', (req, reply) => guarded(req, reply, (u) => d.invoices.get(u, param(req))));
+  app.get('/invoices/:id/pdf', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      const p = await d.invoices.pdf(u, param(req));
+      return reply
+        .header('content-type', 'application/pdf')
+        .header('content-disposition', `inline; filename="${p.number.replace(/[^A-Za-z0-9._-]/g, '_')}.pdf"`)
+        .header('etag', `"${createHash('sha1').update(p.bytes).digest('hex')}"`)
+        .send(Buffer.from(p.bytes));
+    }),
+  );
+  app.post('/invoices/:id/payments', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      const b = z
+        .object({ creditPaise: z.number().int().positive(), tdsPaise: z.number().int().nonnegative().optional(), receivedOn: date, utr: z.string().trim().min(6).max(30).optional(), method: z.enum(['UPI', 'NEFT', 'RTGS', 'CASH', 'CHEQUE', 'OTHER']).optional() })
+        .parse(req.body);
+      return reply.code(201).send(await d.invoices.recordPayment(u, param(req), b));
+    }),
+  );
+  app.post('/invoices/:id/credit-note', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      const b = z.object({ creditTaxablePaise: z.number().int().positive().optional(), reason: z.string().trim().min(1).max(300) }).parse(req.body);
+      return reply.code(201).send({ invoice: await d.invoices.creditNote(u, param(req), b) });
+    }),
+  );
+
+  // Register and GSTR-1 working papers for the CA
+  app.get('/workspaces/:id/invoices', (req, reply) =>
+    guarded(req, reply, (u) => {
+      const q = z.object({ from: date.optional(), to: date.optional() }).parse(req.query);
+      return d.invoices.register(u, param(req), q);
+    }),
+  );
+  app.get('/workspaces/:id/gstr1', (req, reply) =>
+    guarded(req, reply, (u) => {
+      const q = z.object({ from: date, to: date }).parse(req.query);
+      return d.invoices.gstr1(u, param(req), q);
+    }),
+  );
+}
