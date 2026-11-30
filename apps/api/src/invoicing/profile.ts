@@ -37,6 +37,8 @@ export interface TaxProfileView {
   udyamRegDate: string | null;
   upiVpa: string | null;
   bank: { last4: string; ifsc: string } | null;
+  /** The Udyam certificate PDF has been uploaded (needed for the ODR pack). */
+  udyamCertificate: boolean;
 }
 
 /** Everything an invoice needs from the supplier, decrypted. Never returned by an API route. */
@@ -123,15 +125,15 @@ export class TaxProfileRepo {
   get(userId: string, wsId: string): Promise<TaxProfileView | null> {
     return this.db.asUser(userId, async (tx) => {
       if (!(await tx.query<{ r: string | null }>(`SELECT app.role_in($1) AS r`, [wsId])).rows[0]?.r) throw new WsError('NOT_FOUND');
-      const r = await tx.query<{ legal_name: string; trade_name: string | null; address: string; state_code: string; gst_status: GstStatus; gstin: string | null; pan_last4: string; udyam_number: string | null; udyam: string | null; upi_vpa: string | null; bank_last4: string | null; ifsc: string | null }>(
-        `SELECT legal_name, trade_name, address, state_code, gst_status, gstin, pan_last4, udyam_number, to_char(udyam_reg_date, 'YYYY-MM-DD') AS udyam, upi_vpa, bank_last4, ifsc FROM workspace_tax_profiles WHERE workspace_id = $1`,
+      const r = await tx.query<{ legal_name: string; trade_name: string | null; address: string; state_code: string; gst_status: GstStatus; gstin: string | null; pan_last4: string; udyam_number: string | null; udyam: string | null; upi_vpa: string | null; bank_last4: string | null; ifsc: string | null; cert: boolean }>(
+        `SELECT legal_name, trade_name, address, state_code, gst_status, gstin, pan_last4, udyam_number, to_char(udyam_reg_date, 'YYYY-MM-DD') AS udyam, upi_vpa, bank_last4, ifsc, (udyam_cert_evidence_id IS NOT NULL) AS cert FROM workspace_tax_profiles WHERE workspace_id = $1`,
         [wsId],
       );
       const p = r.rows[0];
       if (!p) return null;
       return {
         legalName: p.legal_name, tradeName: p.trade_name, address: p.address, stateCode: p.state_code, gstStatus: p.gst_status, gstin: p.gstin, panMasked: `••••••${p.pan_last4}`,
-        udyamNumber: p.udyam_number, udyamRegDate: p.udyam, upiVpa: p.upi_vpa, bank: p.bank_last4 && p.ifsc ? { last4: p.bank_last4, ifsc: p.ifsc } : null,
+        udyamNumber: p.udyam_number, udyamRegDate: p.udyam, upiVpa: p.upi_vpa, bank: p.bank_last4 && p.ifsc ? { last4: p.bank_last4, ifsc: p.ifsc } : null, udyamCertificate: p.cert,
       };
     });
   }

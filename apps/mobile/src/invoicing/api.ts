@@ -157,6 +157,14 @@ export interface ReminderState {
   timeline: ReminderItem[];
 }
 
+export interface OdrPreview {
+  eligibility: { ok: true } | { ok: false; reason: string };
+  figures: { asOf: string; principalPaise: number; interestPaise: number; totalPaise: number; daysOverdue: number; annualRateBps: number } | null;
+  notice: { to: string; subject: string; cover: string; details: string[] } | null;
+  files: { path: string; what: string }[];
+  exports: { at: string; sha256: string; sizeBytes: number; asOf: string }[];
+}
+
 export interface Register {
   invoices: Invoice[];
   totals: { taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; pureAgentPaise: number; grossPaise: number; outstandingPaise: number };
@@ -223,8 +231,45 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
   }
 
+  /** The ODR pack ZIP and its SHA-256 (from the response header). */
+  async function exportOdr(invoiceId: string, coverText?: string): Promise<{ bytes: Uint8Array; sha256: string; name: string }> {
+    const token = await getToken();
+    let res;
+    try {
+      res = await f(`${baseUrl}/invoices/${invoiceId}/odr`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(coverText ? { coverText } : {}) });
+    } catch {
+      throw new ApiError('NETWORK');
+    }
+    if (res.status < 200 || res.status >= 300) {
+      const json = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
+    }
+    const h = (n: string) => res.headers.get(n) ?? '';
+    return { bytes: new Uint8Array(await (res as unknown as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer()), sha256: h('x-pack-sha256'), name: /filename="([^"]+)"/.exec(h('content-disposition'))?.[1] ?? 'ODR_Pack.zip' };
+  }
+
+  /** The Udyam certificate PDF, sent as raw bytes. */
+  async function uploadUdyam(ws: string, uri: string): Promise<void> {
+    if (!reader) throw new ApiError('UNKNOWN');
+    const file = await reader.read(uri);
+    const token = await getToken();
+    let res;
+    try {
+      res = await f(`${baseUrl}/workspaces/${ws}/udyam-certificate`, { method: 'PUT', headers: { 'content-type': 'application/pdf', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: file.body as string });
+    } catch {
+      throw new ApiError('NETWORK');
+    }
+    if (res.status >= 200 && res.status < 300) return;
+    const json = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
+  }
+
   return {
     uploadAuthorization,
+    exportOdr,
+    uploadUdyam,
+    odr: (invoiceId: string) => call<OdrPreview>('GET', `/invoices/${invoiceId}/odr`),
+    odrPreview: (invoiceId: string, coverText: string) => call<OdrPreview>('POST', `/invoices/${invoiceId}/odr/preview`, { coverText }),
     taxProfile: (ws: string) => call<{ profile: TaxProfile | null }>('GET', `/workspaces/${ws}/tax-profile`).then((r) => r.profile),
     saveTaxProfile: (ws: string, p: TaxProfilePayload) => call<void>('PUT', `/workspaces/${ws}/tax-profile`, p),
     taxStatus: (ws: string) => call<TaxStatus>('GET', `/workspaces/${ws}/tax-status`),

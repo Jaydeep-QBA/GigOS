@@ -8,6 +8,7 @@ import { sha256Hex, type EvidenceStore } from '../evidence.js';
 import { MAX_RECEIPT_BYTES, sniffReceipt } from '../finance/repo.js';
 import { mapDbError, WsError } from '../workspaces/repo.js';
 import { ClientRepo, TaxProfileRepo } from './profile.js';
+import { OdrService } from './odr.js';
 import { ReminderRepo } from './reminders.js';
 import type { InvoiceService } from './service.js';
 
@@ -159,6 +160,23 @@ export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps):
     guarded(req, reply, async (u) => {
       await reminders.setClient(u, param(req), param(req, 'clientId'), z.object({ paused: z.boolean() }).parse(req.body).paused);
       return reply.code(204).send();
+    }),
+  );
+
+  // MSME ODR filing pack (US-08.08). Prepared here, filed by the artist on the portal.
+  const odr = new OdrService(d.db, d.store, d.now ? () => new Date(d.now!()) : undefined);
+  app.put('/workspaces/:id/udyam-certificate', { bodyLimit: MAX_RECEIPT_BYTES }, (req, reply) =>
+    guarded(req, reply, async (u) => {
+      if (!Buffer.isBuffer(req.body)) throw new WsError('INVALID', 'Send the PDF as the request body');
+      return reply.code(201).send(await odr.attachCertificate(u, param(req), req.body));
+    }),
+  );
+  app.get('/invoices/:id/odr', (req, reply) => guarded(req, reply, (u) => odr.preview(u, param(req))));
+  app.post('/invoices/:id/odr/preview', (req, reply) => guarded(req, reply, (u) => odr.preview(u, param(req), z.object({ coverText: z.string().max(1500).optional() }).parse(req.body ?? {}).coverText)));
+  app.post('/invoices/:id/odr', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      const p = await odr.export(u, param(req), z.object({ coverText: z.string().max(1500).optional() }).parse(req.body ?? {}).coverText);
+      return reply.header('content-type', 'application/zip').header('content-disposition', `attachment; filename="${p.name}"`).header('x-pack-sha256', p.sha256).send(Buffer.from(p.bytes));
     }),
   );
 

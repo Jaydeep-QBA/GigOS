@@ -53,7 +53,7 @@ export interface InvoiceDoc {
 
 const require = createRequire(import.meta.url);
 let fonts: { latin: Buffer; latinBold: Buffer; ext: Buffer; extBold: Buffer } | null = null;
-function loadFonts() {
+export function loadFonts() {
   if (!fonts) {
     const dir = join(dirname(require.resolve('@fontsource/noto-sans/package.json')), 'files');
     const f = (n: string) => readFileSync(join(dir, `noto-sans-${n}-normal.woff`));
@@ -62,13 +62,13 @@ function loadFonts() {
   return fonts;
 }
 
-interface Face {
+export interface Face {
   base: PDFFont;
   rupee: PDFFont;
 }
 
 /** Draw text, switching to the latin-ext font for the ₹ glyph (the latin subset lacks it). Returns the width drawn. */
-function draw(page: PDFPage, face: Face, text: string, x: number, y: number, size: number, color = rgb(0.1, 0.1, 0.12)): number {
+export function draw(page: PDFPage, face: Face, text: string, x: number, y: number, size: number, color = rgb(0.1, 0.1, 0.12)): number {
   let cx = x;
   for (const part of text.split(/(₹)/)) {
     if (!part) continue;
@@ -79,12 +79,12 @@ function draw(page: PDFPage, face: Face, text: string, x: number, y: number, siz
   return cx - x;
 }
 
-function width(face: Face, text: string, size: number): number {
+export function width(face: Face, text: string, size: number): number {
   return text.split(/(₹)/).reduce((w, p) => w + (p ? (p === '₹' ? face.rupee : face.base).widthOfTextAtSize(p, size) : 0), 0);
 }
 
 /** Word-wrap to a pixel width. */
-function wrap(face: Face, text: string, size: number, max: number): string[] {
+export function wrap(face: Face, text: string, size: number, max: number): string[] {
   const out: string[] = [];
   let line = '';
   for (const w of text.split(/\s+/)) {

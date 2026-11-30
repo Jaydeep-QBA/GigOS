@@ -1,5 +1,3 @@
-import { File, Paths } from 'expo-file-system';
-import * as Sharing from 'expo-sharing';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -7,6 +5,7 @@ import { todayIST, formatDateIN, formatINR } from '@stageledger/domain';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { serverMessage, type InvoiceDetail, type ReminderState } from '../../src/invoicing/api';
 import { rupeesToPaise } from '../../src/band/form';
+import { shareBytes } from '../../src/invoicing/share';
 import { buildPayment, type PaymentForm } from '../../src/invoicing/form';
 import { invoiceView, paymentOutcome, reminderView } from '../../src/invoicing/viewmodel';
 import { colors, radius, space } from '../../src/theme';
@@ -16,7 +15,7 @@ import { Button, ErrorText, Field, Muted, Title } from '../../src/ui/kit';
 export default function InvoiceScreen() {
   const { invoicing } = useAuth();
   const router = useRouter();
-  const { invoiceId } = useLocalSearchParams<{ invoiceId: string; workspaceId?: string }>();
+  const { invoiceId, workspaceId } = useLocalSearchParams<{ invoiceId: string; workspaceId?: string }>();
   const [detail, setDetail] = useState<InvoiceDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'warn' } | null>(null);
@@ -42,12 +41,7 @@ export default function InvoiceScreen() {
     setError(null);
     try {
       const bytes = await invoicing.pdf(invoiceId);
-      const file = new File(Paths.cache, `${detail.invoice.number.replace(/[^A-Za-z0-9._-]/g, '_')}.pdf`);
-      if (file.exists) file.delete();
-      file.create();
-      file.write(bytes);
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', dialogTitle: detail.invoice.number });
-      else setError('Sharing is not available on this device.');
+      if (!(await shareBytes(`${detail.invoice.number}.pdf`, bytes, 'application/pdf'))) setError('Sharing is not available on this device.');
     } catch (e) {
       setError(serverMessage(e, 'Could not prepare the PDF.'));
     } finally {
@@ -132,6 +126,7 @@ export default function InvoiceScreen() {
       {notice ? <Text style={{ color: notice.tone === 'ok' ? colors.ok : colors.warn }}>{notice.text}</Text> : null}
       <ErrorText>{error}</ErrorText>
       <Button title="Share PDF" onPress={share} busy={busy} />
+      {detail.invoice.overdue?.state === 'MSME_BREACH' ? <Button title="Recover under MSME law (ODR pack)" onPress={() => router.push({ pathname: '/odr', params: { invoiceId, workspaceId: workspaceId ?? '' } })} /> : null}
 
       {detail.payments.length ? (
         <View style={s.card}>

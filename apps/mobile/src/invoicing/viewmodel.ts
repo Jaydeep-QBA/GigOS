@@ -1,5 +1,38 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, PaymentResult, ReminderState, TaxStatus } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReminderState, TaxStatus } from './api';
+
+export interface OdrView {
+  blocked: { reason: string; needsCertificate: boolean } | null;
+  figures: { label: string; value: string; strong?: boolean }[];
+  noticeTitle: string | null;
+  noticeCover: string;
+  noticeDetails: string[];
+  files: string[];
+  lastExport: string | null;
+  disclaimer: string;
+}
+
+/** MSME recovery screen wording (US-08.08). */
+export function odrView(p: OdrPreview): OdrView {
+  const f = p.figures;
+  const last = p.exports[0];
+  return {
+    blocked: p.eligibility.ok ? null : { reason: p.eligibility.reason, needsCertificate: /Udyam certificate/.test(p.eligibility.reason) },
+    figures: f
+      ? [
+          { label: 'Principal outstanding', value: formatINR(f.principalPaise) },
+          { label: `Interest to ${formatDateIN(f.asOf)} (${f.daysOverdue} days overdue)`, value: formatINR(f.interestPaise) },
+          { label: 'Total claimable', value: formatINR(f.totalPaise), strong: true },
+        ]
+      : [],
+    noticeTitle: p.notice?.subject ?? null,
+    noticeCover: p.notice?.cover ?? '',
+    noticeDetails: p.notice?.details ?? [],
+    files: p.files.map((x) => `${x.path} — ${x.what}`),
+    lastExport: last ? `Last exported on ${formatDateIN(last.asOf)} · fingerprint ${last.sha256.slice(0, 12)}…` : null,
+    disclaimer: 'StageLedger prepares these files but does not file anything. You upload them yourself on the MSME ODR portal. The interest figure is a careful estimate until your CA confirms the rules.',
+  };
+}
 
 /** Plain-language wording for the invoice builder, an issued invoice and the register. */
 

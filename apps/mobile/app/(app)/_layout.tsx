@@ -66,6 +66,7 @@ export default function AppLayout() {
       <Tabs.Screen name="invoice-new" options={{ href: null, title: 'New invoice' }} />
       <Tabs.Screen name="invoice" options={{ href: null, title: 'Invoice' }} />
       <Tabs.Screen name="invoices" options={{ href: null, title: 'Invoices' }} />
+      <Tabs.Screen name="odr" options={{ href: null, title: 'MSME recovery' }} />
     </Tabs>
   );
 }
