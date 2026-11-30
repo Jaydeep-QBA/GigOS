@@ -1,7 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createGigsApi, type GigsApi } from '../calendar/gigs-api';
-import { createAuthApi, type AuthApi } from './api';
+import { createAuthApi, createHttp, type AuthApi } from './api';
 import { SessionManager, type KeyValueStore, type SessionState } from './session';
 import type { Lang } from './strings';
 
@@ -18,6 +18,8 @@ interface AuthContextValue {
   api: AuthApi;
   /** Gigs API: every call carries a fresh access token (refreshed automatically near expiry). */
   gigs: GigsApi;
+  /** Authenticated JSON call for features that do not have their own client yet (e.g. device registration). */
+  http: ReturnType<typeof createHttp>;
   session: SessionManager;
   state: SessionState;
   lang: Lang;
@@ -30,6 +32,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const api = useMemo(() => createAuthApi(API_URL), []);
   const session = useMemo(() => new SessionManager(secureStore, api), [api]);
   const gigs = useMemo(() => createGigsApi(API_URL, () => session.getAccessToken()), [session]);
+  const http = useMemo(() => createHttp(API_URL, undefined, () => session.getAccessToken()), [session]);
   const [state, setState] = useState<SessionState>(session.current);
   const [lang, setLang] = useState<Lang>('en');
 
@@ -39,7 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return off;
   }, [session]);
 
-  return <Ctx.Provider value={{ api, gigs, session, state, lang, setLang }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ api, gigs, http, session, state, lang, setLang }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

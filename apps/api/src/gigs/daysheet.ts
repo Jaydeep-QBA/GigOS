@@ -3,6 +3,8 @@ import {
   changedFields,
   curfewMeter,
   FIELD_LABEL,
+  gigWindow,
+  needsCall,
   pendingChanges,
   type CriticalField,
   type CurfewMeter,
@@ -27,11 +29,21 @@ export interface TravelLegOut extends TravelLegLite {
   bookedBy: string | null;
 }
 
+export interface ChannelStatus {
+  status: 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED';
+  /** Why it was skipped or failed, e.g. NO_DEVICE, SUPERSEDED, a provider error. */
+  reason: string | null;
+}
+
 export interface CrewAck {
   userId: string;
   name: string | null;
   role: string;
   acknowledged: boolean;
+  /** How the latest change alert reached them, per channel — tells the bandleader whether it is worth a phone call. */
+  alerts: { PUSH?: ChannelStatus; WHATSAPP?: ChannelStatus };
+  /** Still unacknowledged after the waiting period: phone them (US-04.06 AC-4). */
+  needsCall: boolean;
 }
 
 export interface DaySheet {
@@ -70,7 +82,7 @@ export interface NewLeg {
 export class DaySheetRepo {
   constructor(private readonly db: Db) {}
 
-  daySheet(userId: string, gigId: string): Promise<DaySheet> {
+  daySheet(userId: string, gigId: string, now: Date = new Date()): Promise<DaySheet> {
     return this.db.asUser(userId, async (tx) => {
       const g = await tx.query<GigRow & { can_manage: boolean }>(`SELECT ${COLS}, app.can_manage(g.workspace_id) AS can_manage ${FROM} WHERE g.gig_id = $1`, [gigId]);
       const row = g.rows[0];
@@ -126,7 +138,18 @@ export class DaySheetRepo {
            WHERE s.gig_id = $1 AND s.offer_status <> 'DECLINED' GROUP BY s.user_id, d.stage_name, d.legal_name, s.role_label ORDER BY name`,
           [gigId],
         );
-        sheet.crew = crew.rows.map((c) => ({ userId: c.user_id, name: c.name, role: c.role_label, acknowledged: c.acked >= latestChange }));
+        const al = await tx.query<{ user_id: string; channel: 'PUSH' | 'WHATSAPP'; status: ChannelStatus['status']; why: string | null }>(
+          `SELECT user_id, channel, status, COALESCE(skip_reason, last_error) AS why FROM notifications WHERE gig_id = $1 AND version = $2`,
+          [gigId, latestChange],
+        );
+        const latestAt = changes.filter((c) => c.version === latestChange).map((c) => c.at).sort().at(-1) ?? null;
+        const startAt = gigWindow({ eventDate: gig.eventDate, loadInAt: gig.loadInAt, soundcheckAt: gig.soundcheckAt, setStartAt: gig.setStartAt, setEndAt: gig.setEndAt, curfewAt: gig.curfewAt }).start;
+        sheet.crew = crew.rows.map((c) => {
+          const acknowledged = c.acked >= latestChange;
+          const alerts: CrewAck['alerts'] = {};
+          for (const a of al.rows) if (a.user_id === c.user_id) alerts[a.channel] = { status: a.status, reason: a.why };
+          return { userId: c.user_id, name: c.name, role: c.role_label, acknowledged, alerts, needsCall: needsCall({ acknowledged, latestChangeAt: latestAt, eventStartAt: startAt, now }) };
+        });
       }
       return sheet;
     });

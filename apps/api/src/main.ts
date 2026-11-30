@@ -5,6 +5,8 @@ import { MemoryRefreshStore, TokenService } from './auth/tokens.js';
 import { UserRepo } from './auth/users.js';
 import { DaySheetRepo } from './gigs/daysheet.js';
 import { GigRepo } from './gigs/repo.js';
+import { consolePush, consoleWhatsApp } from './notify/senders.js';
+import { NotificationWorker } from './notify/worker.js';
 import { buildServer } from './server.js';
 
 /**
@@ -40,7 +42,12 @@ const app = buildServer({
     ipSecret: process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret',
   },
   gigs: { gigs: new GigRepo(db), daySheets: new DaySheetRepo(db), tokens },
+  devices: { db, tokens },
 });
+
+// Delivery worker: in dev it prints alerts instead of sending them. Production runs it as its own process with real senders.
+const worker = new NotificationWorker(db, consolePush, consoleWhatsApp);
+setInterval(() => void worker.runOnce().catch((e) => console.error('worker', e)), 5_000).unref();
 
 const port = Number(process.env['PORT'] ?? 3001);
 await app.listen({ port, host: '0.0.0.0' });

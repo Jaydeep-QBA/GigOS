@@ -1,10 +1,37 @@
-import { Tabs } from 'expo-router';
+import * as Notifications from 'expo-notifications';
+import { Tabs, useRouter } from 'expo-router';
+import { useEffect, useRef } from 'react';
 import { Pressable, Text } from 'react-native';
 import { useAuth } from '../../src/auth/AuthProvider';
+import { registerThisDevice, unregisterThisDevice } from '../../src/notify/push';
+import { gigIdFromNotification } from '../../src/notify/register';
 import { colors } from '../../src/theme';
 
 export default function AppLayout() {
-  const { session } = useAuth();
+  const { session, http } = useAuth();
+  const router = useRouter();
+
+  // Register this phone for Day Sheet change alerts once signed in. Failure is silent: the app works without push.
+  useEffect(() => {
+    void registerThisDevice(http).catch(() => undefined);
+  }, [http]);
+
+  // Tapping an alert (including one that cold-started the app) opens that gig's Day Sheet.
+  const response = Notifications.useLastNotificationResponse();
+  const handled = useRef<string | null>(null);
+  useEffect(() => {
+    if (!response) return;
+    const id = response.notification.request.identifier;
+    const gigId = gigIdFromNotification(response.notification.request.content.data);
+    if (!gigId || handled.current === id) return;
+    handled.current = id;
+    router.push({ pathname: '/daysheet', params: { gigId } });
+  }, [response, router]);
+
+  async function signOut() {
+    await unregisterThisDevice(http).catch(() => undefined); // so the next person on this phone does not get these alerts
+    await session.signOut();
+  }
   return (
     <Tabs
       screenOptions={{
@@ -17,7 +44,7 @@ export default function AppLayout() {
         tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
         tabBarIcon: () => null,
         headerRight: () => (
-          <Pressable onPress={() => void session.signOut()} accessibilityRole="button" accessibilityLabel="Sign out" style={{ paddingHorizontal: 16 }}>
+          <Pressable onPress={() => void signOut()} accessibilityRole="button" accessibilityLabel="Sign out" style={{ paddingHorizontal: 16 }}>
             <Text style={{ color: colors.textMuted, fontWeight: '600' }}>Sign out</Text>
           </Pressable>
         ),

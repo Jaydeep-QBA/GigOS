@@ -53,3 +53,30 @@ describe('pending changes (US-04.05)', () => {
     expect(changedFields(ch)).toEqual(new Map([['SOUNDCHECK', { was: '17:00' }], ['CURFEW', { was: '22:00' }]]));
   });
 });
+
+import { describeChange, formatChangeValue, needsCall } from '../src/daysheet.js';
+describe('change wording (shared by app, push and WhatsApp)', () => {
+  it('reads like speech', () => {
+    expect(describeChange({ field: 'SOUNDCHECK', was: '2026-12-14T11:30:00.000Z', now: '2026-12-14T10:45:00.000Z' })).toBe('Soundcheck 17:00 → 16:15');
+    expect(describeChange({ field: 'STATUS', was: 'CONFIRMED', now: 'CANCELLED' })).toBe('Status Confirmed → Cancelled');
+    expect(formatChangeValue('DATE', '2026-12-14')).toBe('14 Dec 2026');
+    expect(formatChangeValue('VENUE', null)).toBe('—');
+  });
+});
+describe('needs a phone call (US-04.06 AC-4)', () => {
+  const at = '2026-12-01T05:00:00Z';
+  const base = { acknowledged: false, latestChangeAt: at, eventStartAt: '2026-12-14T04:45:00Z' };
+  it('waits 30 minutes when the show is far off', () => {
+    expect(needsCall({ ...base, now: new Date('2026-12-01T05:29:00Z') })).toBe(false);
+    expect(needsCall({ ...base, now: new Date('2026-12-01T05:30:00Z') })).toBe(true);
+  });
+  it('waits only 15 minutes once the show is within 6 hours', () => {
+    const near = { ...base, eventStartAt: '2026-12-01T10:00:00Z' };
+    expect(needsCall({ ...near, now: new Date('2026-12-01T05:14:00Z') })).toBe(false);
+    expect(needsCall({ ...near, now: new Date('2026-12-01T05:15:00Z') })).toBe(true);
+  });
+  it('never for someone who acknowledged or when nothing changed', () => {
+    expect(needsCall({ ...base, acknowledged: true, now: new Date('2026-12-02T00:00:00Z') })).toBe(false);
+    expect(needsCall({ ...base, latestChangeAt: null, now: new Date('2026-12-02T00:00:00Z') })).toBe(false);
+  });
+});

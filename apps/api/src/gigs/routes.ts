@@ -109,7 +109,7 @@ export function registerGigRoutes(app: FastifyInstance, d: GigDeps): void {
     guarded(req, reply, async (u) => ({ gig: await d.gigs.update(u, idOf(req), patchGig.parse(req.body)) })),
   );
 
-  app.get('/gigs/:id/daysheet', (req, reply) => guarded(req, reply, async (u) => d.daySheets.daySheet(u, idOf(req))));
+  app.get('/gigs/:id/daysheet', (req, reply) => guarded(req, reply, async (u) => d.daySheets.daySheet(u, idOf(req), new Date(clock()))));
 
   // "I have read the latest Day Sheet" (US-04.06). Idempotent.
   app.post('/gigs/:id/ack', (req, reply) => guarded(req, reply, async (u) => d.daySheets.acknowledge(u, idOf(req))));

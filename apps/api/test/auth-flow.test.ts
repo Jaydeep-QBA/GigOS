@@ -144,10 +144,14 @@ describe('sign-in and sign-up (US-00.01, 00.02, 01.01, 01.02)', () => {
   });
 
   it('the database trigger is a backstop that returns 403, not 500, if the app clock is wrong', async () => {
-    const v = await t.verified(); // app clock 1 Dec 2026; DB clock is real "now" (30 Nov 2026)
-    const res = await t.post('/auth/signup', { signupToken: v.json().signupToken, dob: '2008-12-01', language: 'en', consents: allGranted });
+    // Independent of today's date: the app's clock is set decades ahead, so the app believes this person is an adult,
+    // while the database's own (real) clock knows the birth date is in the future / under 18.
+    t.clock.t = Date.parse('2060-06-01T00:00:00Z');
+    const v = await t.verified();
+    const res = await t.post('/auth/signup', { signupToken: v.json().signupToken, dob: '2040-01-01', language: 'en', consents: allGranted });
     expect(res.statusCode).toBe(403);
     expect(res.json().error).toBe('AGE_GATE');
+    expect((await t.pg.query<{ n: number }>('SELECT count(*)::int AS n FROM users')).rows[0]!.n).toBe(0);
   });
 
   it('refuses sign-up without core consent and creates nothing', async () => {

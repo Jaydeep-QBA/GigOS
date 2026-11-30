@@ -4,6 +4,7 @@ import { sha256Hex, type EvidenceRepo, type EvidenceStore, KeyConflictError } fr
 import { parseWebhook, verifyMetaSignature } from './whatsapp.js';
 import { registerAuthRoutes, type AuthDeps } from './auth/routes.js';
 import { registerGigRoutes, type GigDeps } from './gigs/routes.js';
+import { registerDeviceRoutes, type DeviceDeps } from './notify/routes.js';
 
 export interface ServerDeps {
   store: EvidenceStore;
@@ -19,6 +20,8 @@ export interface ServerDeps {
   auth?: AuthDeps;
   /** Gigs, calendar and blackouts (EP-03). */
   gigs?: GigDeps;
+  /** Push-token registration (EP-04 crew alerts). */
+  devices?: DeviceDeps;
 }
 
 const safeEqual = (a: string, b: string) => {
@@ -49,6 +52,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.get('/health', async () => ({ ok: true }));
   if (deps.auth) registerAuthRoutes(app, deps.auth);
   if (deps.gigs) registerGigRoutes(app, deps.gigs);
+  if (deps.devices) registerDeviceRoutes(app, deps.devices);
 
   // Meta subscription handshake.
   app.get('/webhooks/whatsapp', async (req, reply) => {

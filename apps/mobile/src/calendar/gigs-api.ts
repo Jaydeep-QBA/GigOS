@@ -41,6 +41,20 @@ export interface TimelineEntry {
   field?: CriticalField;
 }
 
+export interface ChannelStatus {
+  status: 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED';
+  reason: string | null;
+}
+
+export interface CrewEntry {
+  userId: string;
+  name: string | null;
+  role: string;
+  acknowledged: boolean;
+  alerts: { PUSH?: ChannelStatus; WHATSAPP?: ChannelStatus };
+  needsCall: boolean;
+}
+
 export interface DaySheet {
   gig: Gig;
   canManage: boolean;
@@ -50,7 +64,7 @@ export interface DaySheet {
   changes: { version: number; field: CriticalField; label: string; oldValue: string | null; newValue: string | null; at: string }[];
   pending: { field: CriticalField; label: string; was: string | null; now: string | null }[];
   ack: { lastAckedVersion: number; needsAck: boolean };
-  crew?: { userId: string; name: string | null; role: string; acknowledged: boolean }[];
+  crew?: CrewEntry[];
 }
 
 export interface EditPatch {

@@ -1,26 +1,12 @@
-import { formatDateIN, formatINR, formatTimeIST } from '@stageledger/domain';
-import type { CriticalField, DaySheet, Gig } from '../calendar/gigs-api';
+import { describeChange, formatChangeValue, formatDateIN, formatINR, formatTimeIST } from '@stageledger/domain';
+import type { ChannelStatus, DaySheet, Gig } from '../calendar/gigs-api';
 
 /** Pure view-model for the Day Sheet (US-04.01, 04.04, 04.05, 04.06). Runs offline on whatever sheet was last synced. */
 
-const TIME_FIELDS: ReadonlySet<CriticalField> = new Set(['LOAD_IN', 'SOUNDCHECK', 'SET_START', 'SET_END', 'CURFEW']);
-const STATUS_WORDS: Record<string, string> = { CONFIRMED: 'Confirmed', CANCELLED: 'Cancelled', COMPLETED: 'Completed', FIRST_HOLD: '1st hold', SECOND_HOLD: '2nd hold', INQUIRY: 'Inquiry' };
+// Wording lives in the shared domain package so the app, the push notification and the WhatsApp message always agree.
+export { describeChange, formatChangeValue };
 
 const hhmm = (iso: string) => formatTimeIST(iso).replace(' IST', '');
-
-/** A stored change value in the words a person reads: "16:15", "14 Dec 2026", "Cancelled". */
-export function formatChangeValue(field: CriticalField, v: string | null): string {
-  if (v === null || v === '') return '—';
-  if (TIME_FIELDS.has(field)) return hhmm(v);
-  if (field === 'DATE') return formatDateIN(v);
-  if (field === 'STATUS') return STATUS_WORDS[v] ?? v;
-  return v;
-}
-
-/** "Soundcheck 17:00 → 16:15" */
-export function describeChange(p: DaySheet['pending'][number]): string {
-  return `${p.label} ${formatChangeValue(p.field, p.was)} → ${formatChangeValue(p.field, p.now)}`;
-}
 
 export interface Row {
   time: string; // "16:15"
@@ -64,7 +50,7 @@ export function curfewView(sheet: DaySheet): CurfewView {
 }
 
 /** Bandleader's acknowledgement counter: "4 / 5 acknowledged", and who is still outstanding. */
-export function ackSummary(crew: NonNullable<DaySheet['crew']>): { done: number; total: number; label: string; waiting: string[] } {
+export function ackSummary(crew: { name: string | null; acknowledged: boolean }[]): { done: number; total: number; label: string; waiting: string[] } {
   const done = crew.filter((c) => c.acknowledged).length;
   return {
     done,
@@ -86,4 +72,37 @@ export function feeText(g: Gig): string | null {
 
 export function subtitle(g: Gig): string {
   return [formatDateIN(g.eventDate), g.venueName].filter(Boolean).join(' · ');
+}
+
+const WHY: Record<string, string> = { NO_DEVICE: 'no app on a phone', NO_PHONE: 'no number', ALREADY_ACKED: 'already read', SUPERSEDED: 'replaced by a newer alert' };
+
+/** "sent" / "sending…" / "failed: HTTP 503" / "not sent (no app on a phone)" */
+export function channelText(c: ChannelStatus | undefined): string {
+  if (!c) return 'not queued';
+  if (c.status === 'SENT') return 'sent';
+  if (c.status === 'PENDING') return 'sending…';
+  if (c.status === 'FAILED') return `failed${c.reason ? `: ${c.reason}` : ''}`;
+  return `not sent${c.reason ? ` (${WHY[c.reason] ?? c.reason.toLowerCase()})` : ''}`;
+}
+
+export interface CrewRow {
+  name: string;
+  role: string;
+  state: 'ACKNOWLEDGED' | 'WAITING' | 'CALL';
+  stateLabel: string;
+  alerts: string;
+}
+
+/** One line per crew member for the bandleader: have they read it, how did our alerts go, and should I phone them. */
+export function crewRows(crew: NonNullable<DaySheet['crew']>): CrewRow[] {
+  return crew.map((c) => {
+    const state = c.acknowledged ? 'ACKNOWLEDGED' : c.needsCall ? 'CALL' : 'WAITING';
+    return {
+      name: c.name ?? 'Unknown',
+      role: c.role,
+      state,
+      stateLabel: state === 'ACKNOWLEDGED' ? '✓ Read' : state === 'CALL' ? 'Call now' : 'Waiting',
+      alerts: `Push ${channelText(c.alerts.PUSH)} · WhatsApp ${channelText(c.alerts.WHATSAPP)}`,
+    };
+  });
 }

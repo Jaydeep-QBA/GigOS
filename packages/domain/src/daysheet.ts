@@ -1,3 +1,4 @@
+import { formatDateIN, formatTimeIST } from './dates.js';
 /**
  * Day Sheet building blocks (US-04.01, 04.04, 04.05). Pure, so the phone builds the same sheet offline that the
  * server would — no network needed to render it.
@@ -116,4 +117,36 @@ export function changedFields<T extends { field: string; version: number; oldVal
   // Oldest change per field gives the value the viewer last knew; newest value is on the sheet itself.
   for (const c of [...pending].sort((a, b) => a.version - b.version)) if (!out.has(c.field)) out.set(c.field, { was: c.oldValue });
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Wording of changes — shared so the phone, the push notification and the WhatsApp message all say the same thing.
+// ---------------------------------------------------------------------------------------------------------
+
+const TIME_FIELDS: ReadonlySet<string> = new Set(['LOAD_IN', 'SOUNDCHECK', 'SET_START', 'SET_END', 'CURFEW']);
+const STATUS_WORDS: Record<string, string> = { CONFIRMED: 'Confirmed', CANCELLED: 'Cancelled', COMPLETED: 'Completed', FIRST_HOLD: '1st hold', SECOND_HOLD: '2nd hold', INQUIRY: 'Inquiry' };
+
+/** A stored change value in the words a person reads: "16:15", "14 Dec 2026", "Cancelled". */
+export function formatChangeValue(field: CriticalField, v: string | null): string {
+  if (v === null || v === '') return '—';
+  if (TIME_FIELDS.has(field)) return formatTimeIST(v).replace(' IST', '');
+  if (field === 'DATE') return formatDateIN(v);
+  if (field === 'STATUS') return STATUS_WORDS[v] ?? v;
+  return v;
+}
+
+/** "Soundcheck 17:00 → 16:15" */
+export function describeChange(p: { field: CriticalField; label?: string; was: string | null; now: string | null }): string {
+  return `${p.label ?? FIELD_LABEL[p.field]} ${formatChangeValue(p.field, p.was)} → ${formatChangeValue(p.field, p.now)}`;
+}
+
+/**
+ * Should the bandleader phone this person? Yes when the latest change is still unacknowledged after 30 minutes —
+ * or after 15 minutes once the show is within 6 hours (US-04.06 AC-4; values are assumptions, OQ-17).
+ */
+export function needsCall(i: { acknowledged: boolean; latestChangeAt: string | null; eventStartAt: string | null; now: Date }): boolean {
+  if (i.acknowledged || !i.latestChangeAt) return false;
+  const soon = i.eventStartAt !== null && Date.parse(i.eventStartAt) - i.now.getTime() <= 6 * 3_600_000;
+  const waitMs = (soon ? 15 : 30) * 60_000;
+  return i.now.getTime() - Date.parse(i.latestChangeAt) >= waitMs;
 }

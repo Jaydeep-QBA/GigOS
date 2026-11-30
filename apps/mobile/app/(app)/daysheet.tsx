@@ -6,7 +6,7 @@ import { ApiError } from '../../src/auth/api';
 import { useAuth } from '../../src/auth/AuthProvider';
 import type { DaySheet, Gig } from '../../src/calendar/gigs-api';
 import { defaultRange } from '../../src/calendar/viewmodel';
-import { ackSummary, curfewView, describeChange, feeText, rows, subtitle, upcomingConfirmed } from '../../src/daysheet/viewmodel';
+import { ackSummary, crewRows, curfewView, describeChange, feeText, rows, subtitle, upcomingConfirmed } from '../../src/daysheet/viewmodel';
 import { colors, radius, space } from '../../src/theme';
 import { Button, ErrorText, Muted } from '../../src/ui/kit';
 
@@ -120,7 +120,19 @@ export default function DaySheetScreen() {
             <View style={s.card}>
               <Text style={s.label}>Crew acknowledgements</Text>
               <Text style={[s.big, acks.waiting.length ? { color: colors.warn } : { color: colors.ok }]}>{acks.label}</Text>
-              {acks.waiting.length ? <Muted>Waiting on {acks.waiting.join(', ')}</Muted> : null}
+              {sheet.crew && hasChanges
+                ? crewRows(sheet.crew).map((c) => (
+                    <View key={c.name + c.role} style={s.crewRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.value}>
+                          {c.name} <Text style={s.role}>{c.role}</Text>
+                        </Text>
+                        <Muted>{c.alerts}</Muted>
+                      </View>
+                      <Text style={[s.state, c.state === 'ACKNOWLEDGED' ? { color: colors.ok } : c.state === 'CALL' ? { color: colors.danger } : { color: colors.warn }]}>{c.stateLabel}</Text>
+                    </View>
+                  ))
+                : null}
             </View>
           ) : null}
 
@@ -204,4 +216,7 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', gap: space.md, paddingVertical: space.sm },
   time: { width: 56, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
   changed: { color: colors.warn, fontSize: 11, fontWeight: '800' },
+  crewRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.sm, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth },
+  role: { color: colors.textMuted, fontSize: 12, fontWeight: '500' },
+  state: { fontWeight: '800', fontSize: 13 },
 });
