@@ -11,6 +11,12 @@ export type ApiErrorCode =
   | 'REFRESH_REUSED'
   | 'INVALID_TOKEN'
   | 'EXPIRED'
+  | 'UNAUTHENTICATED'
+  | 'INVALID_REQUEST'
+  | 'NOT_FOUND'
+  | 'FORBIDDEN'
+  | 'INVALID_TRANSITION'
+  | 'CONFLICT'
   | 'NETWORK'
   | 'UNKNOWN';
 
@@ -18,6 +24,7 @@ export class ApiError extends Error {
   constructor(
     readonly code: ApiErrorCode,
     readonly retryAfterSeconds?: number,
+    readonly details?: unknown,
   ) {
     super(code);
   }
@@ -51,8 +58,12 @@ type FetchLike = (url: string, init?: { method?: string; headers?: Record<string
   json(): Promise<unknown>;
 }>;
 
-export function createAuthApi(baseUrl: string, fetchImpl: FetchLike = fetch as unknown as FetchLike) {
-  async function call<T>(method: string, path: string, body?: unknown, token?: string): Promise<T> {
+export type { FetchLike };
+
+/** Small JSON-over-HTTP helper shared by every API client. Maps error bodies to ApiError. */
+export function createHttp(baseUrl: string, fetchImpl: FetchLike = fetch as unknown as FetchLike, getToken?: () => Promise<string | null>) {
+  async function call<T>(method: string, path: string, body?: unknown, tokenOverride?: string): Promise<T> {
+    const token = tokenOverride ?? (getToken ? await getToken() : null);
     let res;
     try {
       res = await fetchImpl(baseUrl + path, {
@@ -72,9 +83,13 @@ export function createAuthApi(baseUrl: string, fetchImpl: FetchLike = fetch as u
     if (res.status >= 200 && res.status < 300) return json as T;
     const code = ((json as { error?: string } | null)?.error ?? 'UNKNOWN') as ApiErrorCode;
     const retry = Number(res.headers.get('retry-after'));
-    throw new ApiError(code, Number.isFinite(retry) && retry > 0 ? retry : undefined);
+    throw new ApiError(code, Number.isFinite(retry) && retry > 0 ? retry : undefined, json);
   }
+  return call;
+}
 
+export function createAuthApi(baseUrl: string, fetchImpl: FetchLike = fetch as unknown as FetchLike) {
+  const call = createHttp(baseUrl, fetchImpl);
   return {
     requestOtp: (phone: string) => call<{ channel: 'WHATSAPP' | 'SMS'; expiresInSeconds: number }>('POST', '/auth/otp/request', { phone }),
     verifyOtp: (phone: string, code: string) => call<VerifyResult>('POST', '/auth/otp/verify', { phone, code }),

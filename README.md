@@ -10,9 +10,9 @@ TypeScript everywhere · **PostgreSQL 16** (RLS, money as BIGINT paise) · React
 |---|---|---|
 | `packages/domain` | Pure rules shared by phone and server: money (paise), GST/place-of-supply, Rule 33, TDS, MSME interest, conflicts, deal P&L, baggage, UPI | 57 golden tests, encode the acceptance-criteria worked examples |
 | `packages/schemas` | Zod enums and the strict AI-extraction contract | tested |
-| `packages/db` | SQL migrations (`0001_core`, `0002_rls`) and the permission-matrix tests | 36 tests on in-process Postgres |
-| `apps/api` | Fastify API; WhatsApp webhook that verifies Meta's signature, hashes raw bytes, stores them write-once, then enqueues | 8 tests; S3 Object Lock store and Postgres repo still to wire |
-| `apps/mobile` | Expo app: phone → OTP → sign-up with DPDP consent (English/Hindi), secure session, then the Day Sheet (sample data) | 28 logic tests; bundles for Android; not yet run on a device |
+| `packages/db` | SQL migrations (`0001_core`, `0002_rls`, `0003_blackouts`) and the permission-matrix tests | 36 permission-matrix tests on in-process Postgres |
+| `apps/api` | Fastify API: WhatsApp evidence webhook, phone-OTP auth + DPDP consent, gigs / holds / conflicts / blackouts (all queries run under row-level security) | 70 tests; S3 Object Lock store and production wiring still to do |
+| `apps/mobile` | Expo app: sign-in and consent (EN/HI), Calendar with holds, clash banner and add-gig form, Day Sheet (sample data) | 42 logic tests; bundles for Android; not yet run on a device |
 | `apps/web` | Next.js; GST calculator page for CA review | builds |
 
 ## Run it

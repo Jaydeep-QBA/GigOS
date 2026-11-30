@@ -116,3 +116,25 @@ describe('UPI (US-07.09)', () => {
     expect(planPaymentMethods(rupees(50000))).toEqual({ primary: 'UPI', showQr: true, gatewayFeeAvoided: rupees(1180) });
   });
 });
+
+import { gigWindow, holdCountdown } from '../src/schedule.js';
+describe('gig window and hold countdown (US-03.01, 03.03)', () => {
+  it('spans earliest call to latest end', () => {
+    const w = gigWindow({ eventDate: '2026-12-14', loadInAt: '2026-12-14T10:00:00Z', soundcheckAt: '2026-12-14T10:45:00Z', setStartAt: '2026-12-14T15:00:00Z', setEndAt: '2026-12-14T16:15:00Z', curfewAt: '2026-12-14T16:30:00Z' });
+    expect(w).toEqual({ start: '2026-12-14T10:00:00.000Z', end: '2026-12-14T16:30:00.000Z' });
+  });
+  it('assumes noon IST for four hours when no times are known, so date-only holds still clash', () => {
+    const w = gigWindow({ eventDate: '2026-12-12' });
+    expect(w).toEqual({ start: '2026-12-12T06:30:00.000Z', end: '2026-12-12T10:30:00.000Z' });
+  });
+  it('never returns an empty or inverted window', () => {
+    const w = gigWindow({ eventDate: '2026-12-12', soundcheckAt: '2026-12-12T12:00:00Z', curfewAt: '2026-12-12T09:00:00Z' });
+    expect(Date.parse(w.end)).toBeGreaterThan(Date.parse(w.start));
+  });
+  it('formats hold countdowns', () => {
+    const now = new Date('2026-12-10T00:00:00Z');
+    expect(holdCountdown('2026-12-11T17:20:00Z', now)).toEqual({ expired: false, label: 'Expires in 1d 17h' });
+    expect(holdCountdown('2026-12-10T05:05:00Z', now)).toEqual({ expired: false, label: 'Expires in 5h 05m' });
+    expect(holdCountdown('2026-12-09T23:00:00Z', now)).toEqual({ expired: true, label: 'Expired' });
+  });
+});

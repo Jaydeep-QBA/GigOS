@@ -7,12 +7,10 @@ import { MemoryEvidenceRepo, MemoryEvidenceStore } from '../src/evidence.js';
 import { buildServer } from '../src/server.js';
 import { MemoryOtpStore, OtpService } from '../src/auth/otp.js';
 import { MemoryRefreshStore, TokenService } from '../src/auth/tokens.js';
-import { UserRepo, type Db } from '../src/auth/users.js';
+import { UserRepo } from '../src/auth/users.js';
+import { adaptPglite } from '../src/dev-db.js';
 
-const adapt = (db: PGlite): Db => ({
-  query: (sql, params) => db.query(sql, params as unknown[]) as never,
-  transaction: (fn) => db.transaction((tx) => fn(adapt(tx as unknown as PGlite))),
-});
+const adapt = adaptPglite;
 
 const PHONE = '9820001234';
 const E164 = '+919820001234';

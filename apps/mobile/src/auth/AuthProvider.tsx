@@ -1,5 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createGigsApi, type GigsApi } from '../calendar/gigs-api';
 import { createAuthApi, type AuthApi } from './api';
 import { SessionManager, type KeyValueStore, type SessionState } from './session';
 import type { Lang } from './strings';
@@ -15,6 +16,8 @@ const secureStore: KeyValueStore = {
 
 interface AuthContextValue {
   api: AuthApi;
+  /** Gigs API: every call carries a fresh access token (refreshed automatically near expiry). */
+  gigs: GigsApi;
   session: SessionManager;
   state: SessionState;
   lang: Lang;
@@ -26,6 +29,7 @@ const Ctx = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const api = useMemo(() => createAuthApi(API_URL), []);
   const session = useMemo(() => new SessionManager(secureStore, api), [api]);
+  const gigs = useMemo(() => createGigsApi(API_URL, () => session.getAccessToken()), [session]);
   const [state, setState] = useState<SessionState>(session.current);
   const [lang, setLang] = useState<Lang>('en');
 
@@ -35,7 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return off;
   }, [session]);
 
-  return <Ctx.Provider value={{ api, session, state, lang, setLang }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ api, gigs, session, state, lang, setLang }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

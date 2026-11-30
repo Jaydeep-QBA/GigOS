@@ -158,3 +158,46 @@ export function checkConfirmation(
   const hasReason = !!overrideReason && overrideReason.trim().length > 0;
   return { allowed: blocking.length === 0 || hasReason, blocking, warnings };
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Gig time window — turns the loose times on a gig into the interval used by conflict checks.
+// ---------------------------------------------------------------------------------------------------------
+
+export interface GigTimes {
+  /** Business date in the IST calendar, YYYY-MM-DD. */
+  eventDate: string;
+  loadInAt?: string | null;
+  soundcheckAt?: string | null;
+  setStartAt?: string | null;
+  setEndAt?: string | null;
+  curfewAt?: string | null;
+}
+
+const MS_H = 3_600_000;
+
+/**
+ * Start = earliest of load-in / soundcheck / set start; end = latest of set end / curfew.
+ * When a gig has no times yet we assume an evening show: noon to 4 h later on the event date (IST), so that
+ * date-only holds still clash with each other. Returned as UTC instants.
+ */
+export function gigWindow(t: GigTimes): { start: string; end: string } {
+  const ms = (s?: string | null) => (s ? Date.parse(s) : NaN);
+  const starts = [ms(t.loadInAt), ms(t.soundcheckAt), ms(t.setStartAt)].filter((n) => !Number.isNaN(n));
+  const ends = [ms(t.setEndAt), ms(t.curfewAt)].filter((n) => !Number.isNaN(n));
+  const noon = Date.parse(`${t.eventDate}T12:00:00+05:30`);
+  const start = starts.length ? Math.min(...starts) : noon;
+  let end = ends.length ? Math.max(...ends) : start + 4 * MS_H;
+  if (end <= start) end = start + 4 * MS_H;
+  return { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
+}
+
+/** "Expires in 41h 20m" / "Expired" for a hold, given the current time. */
+export function holdCountdown(expiresAt: string, now: Date): { expired: boolean; label: string } {
+  const ms = Date.parse(expiresAt) - now.getTime();
+  if (ms <= 0) return { expired: true, label: 'Expired' };
+  const totalMin = Math.floor(ms / 60_000);
+  const d = Math.floor(totalMin / 1440);
+  const h = Math.floor((totalMin % 1440) / 60);
+  const m = totalMin % 60;
+  return { expired: false, label: d > 0 ? `Expires in ${d}d ${h}h` : `Expires in ${h}h ${String(m).padStart(2, '0')}m` };
+}

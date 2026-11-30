@@ -3,6 +3,7 @@ import { FileEvidenceStore, MemoryEvidenceRepo } from './evidence.js';
 import { MemoryOtpStore, OtpService } from './auth/otp.js';
 import { MemoryRefreshStore, TokenService } from './auth/tokens.js';
 import { UserRepo } from './auth/users.js';
+import { GigRepo } from './gigs/repo.js';
 import { buildServer } from './server.js';
 
 /**
@@ -15,6 +16,8 @@ if (process.env['NODE_ENV'] === 'production') throw new Error('main.ts is the de
 
 const db = await createDevDb();
 const devWorkspace = process.env['DEV_WORKSPACE_ID'] ?? '00000000-0000-0000-0000-0000000000b1';
+
+const tokens = new TokenService(new MemoryRefreshStore(), { secret: process.env['JWT_SECRET'] ?? 'dev-only-jwt-secret-change-me-0123456789' });
 
 const app = buildServer({
   store: new FileEvidenceStore(process.env['EVIDENCE_DIR'] ?? '.evidence-local'),
@@ -31,10 +34,11 @@ const app = buildServer({
       },
       { secret: process.env['OTP_SECRET'] ?? 'dev-otp-secret' },
     ),
-    tokens: new TokenService(new MemoryRefreshStore(), { secret: process.env['JWT_SECRET'] ?? 'dev-only-jwt-secret-change-me-0123456789' }),
+    tokens,
     users: new UserRepo(db),
     ipSecret: process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret',
   },
+  gigs: { gigs: new GigRepo(db), tokens },
 });
 
 const port = Number(process.env['PORT'] ?? 3001);

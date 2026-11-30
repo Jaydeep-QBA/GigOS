@@ -21,11 +21,14 @@ interface Stored {
  */
 export class SessionManager {
   private state: SessionState = { status: 'loading' };
+  private accessExpiresAt = 0;
+  private refreshing: Promise<string> | null = null;
   private listeners = new Set<(s: SessionState) => void>();
 
   constructor(
     private readonly store: KeyValueStore,
     private readonly api: Pick<AuthApi, 'refresh'>,
+    private readonly clock: () => number = Date.now,
   ) {}
 
   get current(): SessionState {
@@ -63,8 +66,36 @@ export class SessionManager {
 
   /** Call after OTP verify or sign-up succeeds. */
   async accept(tokens: Tokens): Promise<void> {
+    this.accessExpiresAt = this.clock() + tokens.expiresInSeconds * 1000;
     await this.store.set(KEY, JSON.stringify({ refreshToken: tokens.refreshToken } satisfies Stored));
     this.set({ status: 'signedIn', accessToken: tokens.accessToken });
+  }
+
+  /**
+   * A valid access token for an API call, refreshing (and rotating the stored refresh token) when it is within 30 s of
+   * expiry. Concurrent callers share one refresh. Throws ApiError('NETWORK') when offline, ('UNAUTHENTICATED') if signed out.
+   */
+  async getAccessToken(): Promise<string> {
+    const s = this.state;
+    if (s.status !== 'signedIn') throw new ApiError('UNAUTHENTICATED');
+    if (s.accessToken && this.accessExpiresAt - this.clock() > 30_000) return s.accessToken;
+    if (!this.refreshing) {
+      this.refreshing = (async () => {
+        const raw = await this.store.get(KEY);
+        if (!raw) throw new ApiError('UNAUTHENTICATED');
+        try {
+          const t = await this.api.refresh((JSON.parse(raw) as Stored).refreshToken);
+          await this.accept(t);
+          return t.accessToken;
+        } catch (e) {
+          if (e instanceof ApiError && e.code !== 'NETWORK') await this.signOut(); // rejected token: back to sign-in
+          throw e;
+        }
+      })().finally(() => {
+        this.refreshing = null;
+      });
+    }
+    return this.refreshing;
   }
 
   async signOut(): Promise<void> {

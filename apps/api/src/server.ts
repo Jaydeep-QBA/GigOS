@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { sha256Hex, type EvidenceRepo, type EvidenceStore, KeyConflictError } from './evidence.js';
 import { parseWebhook, verifyMetaSignature } from './whatsapp.js';
 import { registerAuthRoutes, type AuthDeps } from './auth/routes.js';
+import { registerGigRoutes, type GigDeps } from './gigs/routes.js';
 
 export interface ServerDeps {
   store: EvidenceStore;
@@ -16,6 +17,8 @@ export interface ServerDeps {
   region?: string;
   /** Phone-OTP sign-in, sign-up and DPDP consent routes (EP-00, EP-01). */
   auth?: AuthDeps;
+  /** Gigs, calendar and blackouts (EP-03). */
+  gigs?: GigDeps;
 }
 
 const safeEqual = (a: string, b: string) => {
@@ -45,6 +48,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   app.get('/health', async () => ({ ok: true }));
   if (deps.auth) registerAuthRoutes(app, deps.auth);
+  if (deps.gigs) registerGigRoutes(app, deps.gigs);
 
   // Meta subscription handshake.
   app.get('/webhooks/whatsapp', async (req, reply) => {

@@ -5,6 +5,11 @@ import { NOTICE_VERSION, REQUIRED_PURPOSES, PURPOSES, type Purpose } from './con
 export interface Db {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
   transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T>;
+  /**
+   * Run `fn` in a transaction as the restricted `app_user` role with `app.user_id` set, so Postgres row-level
+   * security applies to every statement (US-00.05). All user-facing data access must go through this.
+   */
+  asUser<T>(userId: string, fn: (tx: Db) => Promise<T>): Promise<T>;
 }
 
 export class SignupError extends Error {

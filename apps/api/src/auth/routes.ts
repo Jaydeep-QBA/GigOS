@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { hashIp, isPurpose, NOTICE, NOTICE_VERSION, PURPOSES, REQUIRED_PURPOSES } from './consent.js';
 import { normalizePhone } from './phone.js';
 import { OtpError, type OtpService } from './otp.js';
+import { userFromRequest } from './guard.js';
 import { AuthError, type TokenService } from './tokens.js';
 import { SignupError, type UserRepo } from './users.js';
 
@@ -32,15 +33,7 @@ const bad = (message: string, code: string) => ({ error: code, message });
 export function registerAuthRoutes(app: FastifyInstance, d: AuthDeps): void {
   const clock = () => (d.now ? d.now() : Date.now());
 
-  async function authed(req: FastifyRequest): Promise<string | null> {
-    const h = req.headers.authorization;
-    if (!h?.startsWith('Bearer ')) return null;
-    try {
-      return (await d.tokens.verify(h.slice(7), 'access', clock())).sub;
-    } catch {
-      return null;
-    }
-  }
+  const authed = (req: FastifyRequest) => userFromRequest(req, d.tokens, clock());
 
   // The standalone consent notice, in English or Hindi (US-01.01 AC-1).
   app.get('/consent-notice', async (req) => {

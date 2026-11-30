@@ -1,0 +1,75 @@
+import { createHttp, type FetchLike } from '../auth/api';
+
+export type GigStatus = 'INQUIRY' | 'FIRST_HOLD' | 'SECOND_HOLD' | 'CONFIRMED' | 'COMPLETED' | 'CANCELLED';
+
+export interface Gig {
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
+  workspaceType: string;
+  title: string;
+  category: string;
+  status: GigStatus;
+  holdExpiresAt: string | null;
+  eventDate: string; // YYYY-MM-DD
+  venueName: string | null;
+  cityIata: string | null;
+  stateCode: string | null;
+  loadInAt: string | null;
+  soundcheckAt: string | null;
+  setStartAt: string | null;
+  setEndAt: string | null;
+  curfewAt: string | null;
+  dealStructure: string | null;
+  /** null when the viewer may not see money (crew). */
+  grossFeePaise: number | null;
+  behindGigId?: string | null;
+}
+
+export interface Conflict {
+  type: 'HARD_OVERLAP' | 'IMPOSSIBLE_TRANSIT';
+  blocking: boolean;
+  a: { id: string; title?: string; kind: string; city?: string | null };
+  b: { id: string; title?: string; kind: string; city?: string | null };
+  requiredMinutes?: number;
+  gapMinutes?: number;
+  shortfallMinutes?: number;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  type: string;
+  role: string;
+}
+
+export interface NewGigPayload {
+  workspaceId: string;
+  title: string;
+  status: 'INQUIRY' | 'FIRST_HOLD' | 'SECOND_HOLD' | 'CONFIRMED';
+  eventDate: string;
+  cityIata?: string;
+  venueName?: string;
+  stateCode?: string;
+  soundcheckAt?: string;
+  setStartAt?: string;
+  curfewAt?: string;
+  dealStructure?: 'LANDED' | 'PLUS_TRAVEL';
+  grossFeePaise?: number;
+  overrideReason?: string;
+}
+
+export function createGigsApi(baseUrl: string, getToken: () => Promise<string | null>, fetchImpl?: FetchLike) {
+  const call = createHttp(baseUrl, fetchImpl, getToken);
+  return {
+    workspaces: () => call<{ workspaces: Workspace[] }>('GET', '/me/workspaces').then((r) => r.workspaces),
+    list: (from: string, to: string) => call<{ gigs: Gig[] }>('GET', `/gigs?from=${from}&to=${to}`).then((r) => r.gigs),
+    conflicts: (from: string, to: string) => call<{ conflicts: Conflict[] }>('GET', `/gigs/conflicts?from=${from}&to=${to}`).then((r) => r.conflicts),
+    create: (g: NewGigPayload) => call<{ gig: Gig; warnings: Conflict[] }>('POST', '/gigs', g),
+    setStatus: (id: string, to: GigStatus, overrideReason?: string) =>
+      call<{ gig: Gig; warnings: Conflict[] }>('POST', `/gigs/${id}/status`, { to, overrideReason }),
+    challengeDraft: (id: string) => call<{ text: string; responseWindowHours: number }>('GET', `/gigs/${id}/challenge-draft`),
+  };
+}
+
+export type GigsApi = ReturnType<typeof createGigsApi>;
