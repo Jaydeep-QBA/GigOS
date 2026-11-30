@@ -1,4 +1,5 @@
 import { checkGstin, checkOwnGstin, isStateCode, isValidPan, isValidVpa, type GstStatus } from '@stageledger/domain';
+import { normalizePhone } from '../auth/phone.js';
 import type { Db } from '../auth/users.js';
 import type { SecretBox } from '../crypto/secretbox.js';
 import { mapDbError, WsError } from '../workspaces/repo.js';
@@ -175,6 +176,7 @@ export interface ClientOut {
   registeredStateCode: string | null;
   isRegisteredB2b: boolean;
   tan: string | null;
+  remindersPaused: boolean;
 }
 
 const TAN = /^[A-Z]{4}\d{5}[A-Z]$/;
@@ -192,17 +194,21 @@ function clientFields(i: ClientInput) {
   if (tan && !TAN.test(tan)) throw new WsError('INVALID', 'A TAN looks like MUMP12345A');
   const pan = i.pan?.trim().toUpperCase() || null;
   if (pan && !isValidPan(pan)) throw new WsError('INVALID', 'Enter a valid PAN');
-  return { gstin, state, tan, pan };
+  const phone = i.phone?.trim() ? normalizePhone(i.phone) : null;
+  if (i.phone?.trim() && !phone) throw new WsError('INVALID', 'Enter the client’s mobile number with 10 digits');
+  const email = i.email?.trim() || null;
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new WsError('INVALID', 'That email address does not look right');
+  return { gstin, state, tan, pan, phone, email };
 }
 
 export class ClientRepo {
   constructor(private readonly db: Db) {}
 
-  private row = (r: { client_id: string; entity_name: string; contact_name: string | null; phone: string | null; email: string | null; billing_address: string | null; gstin: string | null; registered_state_code: string | null; is_registered_b2b: boolean; tan: string | null }): ClientOut => ({
+  private row = (r: { client_id: string; entity_name: string; contact_name: string | null; phone: string | null; email: string | null; billing_address: string | null; gstin: string | null; registered_state_code: string | null; is_registered_b2b: boolean; tan: string | null; reminders_paused: boolean }): ClientOut => ({
     id: r.client_id, entityName: r.entity_name, contactName: r.contact_name, phone: r.phone, email: r.email, address: r.billing_address, gstin: r.gstin,
-    registeredStateCode: r.registered_state_code, isRegisteredB2b: r.is_registered_b2b, tan: r.tan,
+    registeredStateCode: r.registered_state_code, isRegisteredB2b: r.is_registered_b2b, tan: r.tan, remindersPaused: r.reminders_paused,
   });
-  private static COLS = `client_id, entity_name, contact_name, phone, email, billing_address, gstin, registered_state_code, is_registered_b2b, tan`;
+  private static COLS = `client_id, entity_name, contact_name, phone, email, billing_address, gstin, registered_state_code, is_registered_b2b, tan, reminders_paused`;
 
   list(userId: string, wsId: string): Promise<ClientOut[]> {
     return this.db.asUser(userId, async (tx) => {
@@ -222,7 +228,7 @@ export class ClientRepo {
         const r = await tx.query<Parameters<ClientRepo['row']>[0]>(
           `INSERT INTO clients_promoters (workspace_id, entity_name, contact_name, phone, email, billing_address, gstin, registered_state_code, is_registered_b2b, tan, pan)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING ${ClientRepo.COLS}`,
-          [wsId, i.entityName.trim(), i.contactName ?? null, i.phone ?? null, i.email ?? null, i.address ?? null, f.gstin, f.state, !!f.gstin, f.tan, f.pan],
+          [wsId, i.entityName.trim(), i.contactName ?? null, f.phone, f.email, i.address ?? null, f.gstin, f.state, !!f.gstin, f.tan, f.pan],
         );
         return this.row(r.rows[0] as Parameters<ClientRepo['row']>[0]);
       })
@@ -236,7 +242,7 @@ export class ClientRepo {
         const r = await tx.query<Parameters<ClientRepo['row']>[0]>(
           `UPDATE clients_promoters SET entity_name = $3, contact_name = $4, phone = $5, email = $6, billing_address = $7, gstin = $8, registered_state_code = $9, is_registered_b2b = $10, tan = $11, pan = $12
            WHERE client_id = $2 AND workspace_id = $1 RETURNING ${ClientRepo.COLS}`,
-          [wsId, clientId, i.entityName.trim(), i.contactName ?? null, i.phone ?? null, i.email ?? null, i.address ?? null, f.gstin, f.state, !!f.gstin, f.tan, f.pan],
+          [wsId, clientId, i.entityName.trim(), i.contactName ?? null, f.phone, f.email, i.address ?? null, f.gstin, f.state, !!f.gstin, f.tan, f.pan],
         );
         if (!r.rows[0]) throw new WsError('NOT_FOUND');
         return this.row(r.rows[0]);

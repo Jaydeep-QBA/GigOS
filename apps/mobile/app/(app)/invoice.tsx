@@ -5,10 +5,10 @@ import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { todayIST, formatDateIN, formatINR } from '@stageledger/domain';
 import { useAuth } from '../../src/auth/AuthProvider';
-import { serverMessage, type InvoiceDetail } from '../../src/invoicing/api';
+import { serverMessage, type InvoiceDetail, type ReminderState } from '../../src/invoicing/api';
 import { rupeesToPaise } from '../../src/band/form';
 import { buildPayment, type PaymentForm } from '../../src/invoicing/form';
-import { invoiceView, paymentOutcome } from '../../src/invoicing/viewmodel';
+import { invoiceView, paymentOutcome, reminderView } from '../../src/invoicing/viewmodel';
 import { colors, radius, space } from '../../src/theme';
 import { Button, ErrorText, Field, Muted, Title } from '../../src/ui/kit';
 
@@ -23,11 +23,13 @@ export default function InvoiceScreen() {
   const [pay, setPay] = useState<PaymentForm | null>(null);
   const [payErrors, setPayErrors] = useState<Partial<Record<keyof PaymentForm, string>>>({});
   const [credit, setCredit] = useState<{ reason: string; amount: string } | null>(null);
+  const [rem, setRem] = useState<ReminderState | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setDetail(await invoicing.invoice(invoiceId));
+      invoicing.reminders(invoiceId).then(setRem).catch(() => setRem(null));
     } catch (e) {
       setError(serverMessage(e, 'Could not load this invoice.'));
     }
@@ -50,6 +52,25 @@ export default function InvoiceScreen() {
       setError(serverMessage(e, 'Could not prepare the PDF.'));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function toggleInvoiceReminders() {
+    if (!rem) return;
+    try {
+      await invoicing.setReminders(invoiceId, !rem.enabled);
+      setRem(await invoicing.reminders(invoiceId));
+    } catch (e) {
+      setError(serverMessage(e, 'Could not change reminders.'));
+    }
+  }
+
+  async function allowMessages() {
+    try {
+      await invoicing.setReminderConsent(true);
+      setRem(await invoicing.reminders(invoiceId));
+    } catch (e) {
+      setError(serverMessage(e, 'Could not save your choice.'));
     }
   }
 
@@ -121,6 +142,8 @@ export default function InvoiceScreen() {
         </View>
       ) : null}
 
+      {rem && detail.invoice.kind !== 'CREDIT_NOTE' ? <RemindersCard state={rem} live={v.canRecordPayment} onToggle={toggleInvoiceReminders} onAllow={allowMessages} /> : null}
+
       {v.canRecordPayment && !pay ? <Button title="Record a payment" secondary onPress={() => setPay({ credit: '', tds: '', dateInput: '', utr: '' })} /> : null}
       {pay ? (
         <View style={{ gap: space.md }}>
@@ -145,6 +168,28 @@ export default function InvoiceScreen() {
         </View>
       ) : null}
     </ScrollView>
+  );
+}
+
+function RemindersCard({ state, live, onToggle, onAllow }: { state: ReminderState; live: boolean; onToggle(): void; onAllow(): void }) {
+  const v = reminderView(state, live);
+  const tone = (t: string) => (t === 'ok' ? colors.ok : t === 'danger' ? colors.danger : t === 'warn' ? colors.warn : colors.textMuted);
+  return (
+    <View style={s.card}>
+      <Text style={s.status}>Payment reminders to the client</Text>
+      {v.banner ? <Text style={{ color: v.banner.tone === 'warn' ? colors.warn : colors.textMuted }}>{v.banner.text}</Text> : null}
+      {v.banner?.action === 'ALLOW_MESSAGES' ? <Button title="Allow messages to my clients" secondary onPress={onAllow} /> : null}
+      {v.rows.map((r) => (
+        <View key={r.label} style={{ gap: 2 }}>
+          <View style={s.row}>
+            <Text style={s.text}>{r.label} · {r.when}</Text>
+            <Text style={{ color: tone(r.tone), fontSize: 13, fontWeight: '700' }}>{r.status}</Text>
+          </View>
+          {r.note ? <Muted>{r.note}</Muted> : null}
+        </View>
+      ))}
+      {live ? <Button title={v.invoiceSwitch} secondary onPress={onToggle} /> : null}
+    </View>
   );
 }
 

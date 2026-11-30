@@ -8,7 +8,7 @@ import { buildClient, type ClientErrors, type ClientForm } from '../../src/invoi
 import { colors, radius, space } from '../../src/theme';
 import { Button, ErrorText, Field, Muted, Title } from '../../src/ui/kit';
 
-const EMPTY: ClientForm = { entityName: '', address: '', gstin: '', tan: '' };
+const EMPTY: ClientForm = { entityName: '', phone: '', email: '', address: '', gstin: '', tan: '' };
 
 /** Clients and promoters. When opened from a gig, tapping one bills that gig to them (US-07.03). */
 export default function ClientsScreen() {
@@ -34,6 +34,15 @@ export default function ClientsScreen() {
       router.back();
     } catch (e) {
       setError(serverMessage(e, 'Could not set the client for this gig.'));
+    }
+  }
+
+  async function toggleReminders(c: Client) {
+    try {
+      await invoicing.setClientReminders(workspaceId, c.id, !c.remindersPaused);
+      setClients((cs) => cs.map((x) => (x.id === c.id ? { ...x, remindersPaused: !c.remindersPaused } : x)));
+    } catch (e) {
+      setError(serverMessage(e, 'Could not change reminders for this client.'));
     }
   }
 
@@ -63,11 +72,18 @@ export default function ClientsScreen() {
         <Pressable key={c.id} disabled={!gigId} onPress={() => choose(c)} style={s.card} accessibilityRole={gigId ? 'button' : 'text'}>
           <Text style={s.name}>{c.entityName}</Text>
           <Muted>{c.gstin ? `GSTIN ${c.gstin} · ${stateName(c.registeredStateCode ?? '')}` : 'No GSTIN — billed as a consumer'}</Muted>
+          {!gigId ? (
+            <Pressable accessibilityRole="button" onPress={() => toggleReminders(c)}>
+              <Text style={s.link}>{c.remindersPaused ? 'Reminders paused — resume' : 'Pause payment reminders'}</Text>
+            </Pressable>
+          ) : null}
         </Pressable>
       ))}
       {form ? (
         <View style={{ gap: space.md }}>
           <Field label="Name of the client" value={form.entityName} onChangeText={(v) => setForm({ ...form, entityName: v })} error={errors.entityName} />
+          <Field label="Mobile number (for payment reminders)" keyboardType="phone-pad" value={form.phone} onChangeText={(v) => setForm({ ...form, phone: v })} error={errors.phone} />
+          <Field label="Email (for payment reminders)" autoCapitalize="none" keyboardType="email-address" value={form.email} onChangeText={(v) => setForm({ ...form, email: v })} error={errors.email} />
           <Field label="Billing address (optional)" value={form.address} onChangeText={(v) => setForm({ ...form, address: v })} multiline />
           <Field label="Client GSTIN (if registered)" autoCapitalize="characters" maxLength={15} value={form.gstin} onChangeText={(v) => setForm({ ...form, gstin: v })} error={errors.gstin} />
           <Field label="Client TAN (for TDS tracking)" autoCapitalize="characters" maxLength={10} value={form.tan} onChangeText={(v) => setForm({ ...form, tan: v })} error={errors.tan} />
@@ -85,4 +101,5 @@ export default function ClientsScreen() {
 const s = StyleSheet.create({
   card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: space.lg, gap: 4 },
   name: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  link: { color: colors.accent, fontWeight: '700', marginTop: 4 },
 });

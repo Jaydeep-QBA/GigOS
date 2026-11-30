@@ -40,10 +40,13 @@ export interface Client {
   registeredStateCode: string | null;
   isRegisteredB2b: boolean;
   tan: string | null;
+  remindersPaused: boolean;
 }
 
 export interface ClientPayload {
   entityName: string;
+  phone?: string;
+  email?: string;
   address?: string;
   gstin?: string;
   tan?: string;
@@ -136,6 +139,24 @@ export interface PaymentResult {
   tdsCheck: { status: string; message: string; differencePaise: number } | null;
 }
 
+export interface ReminderItem {
+  step: 'DUE_MINUS_2' | 'DUE' | 'OVERDUE_7' | 'OVERDUE_30';
+  label: string;
+  scheduledFor: string;
+  status: 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED' | 'CANCELLED';
+  channel: 'WHATSAPP' | 'EMAIL' | null;
+  sentAt: string | null;
+  note: string | null;
+}
+
+export interface ReminderState {
+  enabled: boolean;
+  clientPaused: boolean;
+  consented: boolean;
+  reachable: boolean;
+  timeline: ReminderItem[];
+}
+
 export interface Register {
   invoices: Invoice[];
   totals: { taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; pureAgentPaise: number; grossPaise: number; outstandingPaise: number };
@@ -216,6 +237,12 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     pdf,
     recordPayment: (id: string, p: { creditPaise: number; tdsPaise?: number; receivedOn: string; utr?: string; method?: string }) => call<PaymentResult>('POST', `/invoices/${id}/payments`, p),
     creditNote: (id: string, p: { reason: string; creditTaxablePaise?: number }) => call<{ invoice: Invoice }>('POST', `/invoices/${id}/credit-note`, p).then((x) => x.invoice),
+    reminders: (invoiceId: string) => call<ReminderState>('GET', `/invoices/${invoiceId}/reminders`),
+    setReminders: (invoiceId: string, enabled: boolean) => call<void>('PUT', `/invoices/${invoiceId}/reminders`, { enabled }),
+    setClientReminders: (ws: string, clientId: string, paused: boolean) => call<void>('PUT', `/workspaces/${ws}/clients/${clientId}/reminders`, { paused }),
+    /** DPDP: whether the artist has allowed messages to their clients (purpose CLIENT_PAYMENT_REMINDERS). */
+    reminderConsent: () => call<{ purposes: Record<string, { granted: boolean }> }>('GET', '/me/consents').then((r) => r.purposes['CLIENT_PAYMENT_REMINDERS']?.granted === true),
+    setReminderConsent: (granted: boolean) => call<unknown>('PUT', '/me/consents/CLIENT_PAYMENT_REMINDERS', { granted }),
     register: (ws: string, range: { from?: string; to?: string } = {}) => call<Register>('GET', `/workspaces/${ws}/invoices${qs(range)}`),
   };
 }

@@ -1,5 +1,5 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, PaymentResult, TaxStatus } from './api';
+import type { Invoice, InvoicePreview, PaymentResult, ReminderState, TaxStatus } from './api';
 
 /** Plain-language wording for the invoice builder, an issued invoice and the register. */
 
@@ -102,4 +102,36 @@ export function thresholdBanner(t: TaxStatus): { text: string; tone: 'warn' | 'd
   if (t.gstStatus !== 'UNREGISTERED' || t.level === 'OK' || t.level === 'NONE') return null;
   const text = t.percent >= 100 ? `Your billing this year is ${formatINR(t.turnoverPaise)} — past ₹20 lakh. You must register for GST.` : `You have billed ${t.percent}% of the ₹20 lakh limit this year. Plan your GST registration.`;
   return { text, tone: t.percent >= 100 ? 'danger' : 'warn' };
+}
+
+export interface ReminderView {
+  /** Why reminders are not going out right now, if so; null when all is well. */
+  banner: { text: string; tone: 'warn' | 'info'; action?: 'ALLOW_MESSAGES' | 'ADD_CONTACT' } | null;
+  rows: { label: string; when: string; status: string; tone: 'ok' | 'warn' | 'danger' | 'muted'; note: string | null }[];
+  invoiceSwitch: string;
+}
+
+const CHANNEL_WORDS = { WHATSAPP: 'WhatsApp', EMAIL: 'email' } as const;
+
+export function reminderView(r: ReminderState, invoiceLive: boolean): ReminderView {
+  let banner: ReminderView['banner'] = null;
+  if (!invoiceLive) banner = null;
+  else if (!r.consented) banner = { text: 'Reminders are off because you have not allowed messages to your clients.', tone: 'warn', action: 'ALLOW_MESSAGES' };
+  else if (!r.reachable) banner = { text: 'This client has no mobile number or email, so nothing can be sent.', tone: 'warn', action: 'ADD_CONTACT' };
+  else if (r.clientPaused) banner = { text: 'Reminders are paused for this client.', tone: 'info' };
+  else if (!r.enabled) banner = { text: 'Reminders are paused for this invoice.', tone: 'info' };
+  return {
+    banner,
+    rows: r.timeline.map((t) => {
+      const sent = t.status === 'SENT';
+      return {
+        label: t.label,
+        when: formatDateIN(t.scheduledFor),
+        status: sent ? `Sent by ${t.channel ? CHANNEL_WORDS[t.channel] : 'message'}` : t.status === 'PENDING' ? 'Scheduled' : t.status === 'FAILED' ? 'Not delivered' : t.status === 'CANCELLED' ? 'Cancelled' : 'Skipped',
+        tone: sent ? 'ok' : t.status === 'FAILED' ? 'danger' : t.status === 'PENDING' ? 'muted' : 'warn',
+        note: t.note,
+      };
+    }),
+    invoiceSwitch: r.enabled ? 'Pause reminders for this invoice' : 'Resume reminders for this invoice',
+  };
 }

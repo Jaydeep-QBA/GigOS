@@ -11,7 +11,8 @@ import { ClientRepo, TaxProfileRepo } from './invoicing/profile.js';
 import { InvoiceService } from './invoicing/service.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
-import { consolePush, consoleSms, consoleWhatsApp } from './notify/senders.js';
+import { ReminderWorker } from './notify/reminders.js';
+import { consoleEmail, consolePush, consoleSms, consoleWhatsApp } from './notify/senders.js';
 import { WorkspaceRepo } from './workspaces/repo.js';
 import { NotificationWorker } from './notify/worker.js';
 import { buildServer } from './server.js';
@@ -65,6 +66,8 @@ const app = buildServer({
 // Delivery worker: in dev it prints alerts instead of sending them. Production runs it as its own process with real senders.
 const worker = new NotificationWorker(db, consolePush, consoleWhatsApp);
 const inviteWorker = new InviteWorker(db, consoleWhatsApp, consoleSms);
+const reminderWorker = new ReminderWorker(db, consoleWhatsApp, consoleEmail);
+setInterval(() => void reminderWorker.runOnce().catch((e) => console.error('reminder worker', e)), 5_000).unref();
 setInterval(() => void inviteWorker.runOnce().catch((e) => console.error('invite worker', e)), 5_000).unref();
 setInterval(() => void worker.runOnce().catch((e) => console.error('worker', e)), 5_000).unref();
 

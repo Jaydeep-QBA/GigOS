@@ -34,11 +34,11 @@ describe('tax profile form (US-07.01)', () => {
 
 describe('client form', () => {
   it('requires a name, validates GSTIN and TAN, and upper-cases them', () => {
-    expect(buildClient({ entityName: ' ', address: '', gstin: '', tan: '' })).toMatchObject({ ok: false, errors: { entityName: expect.any(String) } });
-    expect(buildClient({ entityName: 'X', address: '', gstin: '27AAACB8921K1Z0', tan: 'abc' })).toMatchObject({ ok: false, errors: { gstin: expect.any(String), tan: expect.any(String) } });
+    expect(buildClient({ entityName: ' ', phone: '', email: '', address: '', gstin: '', tan: '' })).toMatchObject({ ok: false, errors: { entityName: expect.any(String) } });
+    expect(buildClient({ entityName: 'X', phone: '', email: '', address: '', gstin: '27AAACB8921K1Z0', tan: 'abc' })).toMatchObject({ ok: false, errors: { gstin: expect.any(String), tan: expect.any(String) } });
     const c = g('27', 'AAACB8921K');
-    expect(buildClient({ entityName: ' Percept ', address: '', gstin: c.toLowerCase(), tan: 'mump12345a' })).toEqual({ ok: true, payload: { entityName: 'Percept', address: undefined, gstin: c, tan: 'MUMP12345A' } });
-    expect(buildClient({ entityName: 'Wedding', address: '', gstin: '', tan: '' })).toMatchObject({ ok: true, payload: { gstin: undefined } });
+    expect(buildClient({ entityName: ' Percept ', phone: '', email: '', address: '', gstin: c.toLowerCase(), tan: 'mump12345a' })).toEqual({ ok: true, payload: { entityName: 'Percept', phone: undefined, email: undefined, address: undefined, gstin: c, tan: 'MUMP12345A' } });
+    expect(buildClient({ entityName: 'Wedding', phone: '', email: '', address: '', gstin: '', tan: '' })).toMatchObject({ ok: true, payload: { gstin: undefined } });
   });
 });
 
@@ -186,5 +186,13 @@ describe('invoicing API client', () => {
     expect(serverMessage(err, 'fallback')).toBe('Complete your tax profile before invoicing');
     expect(serverMessage(new ApiError('NETWORK'), 'fallback')).toBe('No internet connection.');
     expect(serverMessage(new Error('x'), 'fallback')).toBe('fallback');
+  });
+});
+
+describe('client contact details for reminders', () => {
+  const base = { entityName: 'Percept', phone: '', email: '', address: '', gstin: '', tan: '' };
+  it('takes a mobile number and email, and says what is wrong with them', () => {
+    expect(buildClient({ ...base, phone: '98200 01234', email: ' accounts@percept.example ' })).toMatchObject({ ok: true, payload: { phone: '9820001234', email: 'accounts@percept.example' } });
+    expect(buildClient({ ...base, phone: '12345', email: 'nope' })).toMatchObject({ ok: false, errors: { phone: expect.stringMatching(/10-digit/), email: expect.stringMatching(/email/) } });
   });
 });

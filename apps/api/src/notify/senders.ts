@@ -137,6 +137,17 @@ export const consolePush: PushSender = {
     return messages.map((m) => (console.log(`[DEV PUSH] ${m.to}: ${m.title} — ${m.body}`), { ok: true as const, id: 'dev-push' }));
   },
 };
+/** Plain email, used for payment reminders when a client has no WhatsApp number (or WhatsApp could not reach it). */
+export interface EmailSender {
+  send(to: string, subject: string, body: string): Promise<SendResult>;
+}
+export const consoleEmail: EmailSender = {
+  async send(to, subject, body) {
+    console.log(`[DEV EMAIL] ${to}: ${subject}\n${body}`);
+    return { ok: true, id: 'dev-email' };
+  },
+};
+
 export const consoleWhatsApp: WhatsAppSender = {
   async sendTemplate(to, template, params) {
     console.log(`[DEV WHATSAPP] ${to} template ${template}: ${params.join(' | ')}`);

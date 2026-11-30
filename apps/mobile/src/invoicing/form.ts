@@ -1,5 +1,5 @@
 import { checkGstin, isStateCode, isValidPan, isValidVpa } from '@stageledger/domain';
-import { parseDob } from '../auth/validation';
+import { indianMobileDigits, parseDob } from '../auth/validation';
 import { rupeesToPaise } from '../band/form';
 import type { ClientPayload, GstStatus, InvoiceKind, InvoiceRequest, TaxProfilePayload } from './api';
 
@@ -77,6 +77,8 @@ export function buildProfile(f: ProfileForm): { ok: true; payload: TaxProfilePay
 
 export interface ClientForm {
   entityName: string;
+  phone: string;
+  email: string;
   address: string;
   gstin: string;
   tan: string;
@@ -88,10 +90,14 @@ export function buildClient(f: ClientForm): { ok: true; payload: ClientPayload }
   const gstin = f.gstin.trim().toUpperCase();
   const tan = f.tan.trim().toUpperCase();
   if (!f.entityName.trim()) errors.entityName = 'Enter who you are billing';
+  const digits = f.phone.trim() ? indianMobileDigits(f.phone) : null;
+  if (f.phone.trim() && !digits) errors.phone = 'Enter a 10-digit Indian mobile number';
+  const email = f.email.trim();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = 'That email address does not look right';
   if (gstin && !checkGstin(gstin).valid) errors.gstin = 'This GSTIN is not valid — check it against the client’s invoice or email';
   if (tan && !/^[A-Z]{4}\d{5}[A-Z]$/.test(tan)) errors.tan = 'A TAN looks like MUMP12345A';
   if (Object.keys(errors).length) return { ok: false, errors };
-  return { ok: true, payload: { entityName: f.entityName.trim(), address: f.address.trim() || undefined, gstin: gstin || undefined, tan: tan || undefined } };
+  return { ok: true, payload: { entityName: f.entityName.trim(), phone: digits ?? undefined, email: email || undefined, address: f.address.trim() || undefined, gstin: gstin || undefined, tan: tan || undefined } };
 }
 
 export interface InvoiceForm {

@@ -8,6 +8,7 @@ import { sha256Hex, type EvidenceStore } from '../evidence.js';
 import { MAX_RECEIPT_BYTES, sniffReceipt } from '../finance/repo.js';
 import { mapDbError, WsError } from '../workspaces/repo.js';
 import { ClientRepo, TaxProfileRepo } from './profile.js';
+import { ReminderRepo } from './reminders.js';
 import type { InvoiceService } from './service.js';
 
 export interface InvoicingDeps {
@@ -142,6 +143,22 @@ export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps):
     guarded(req, reply, async (u) => {
       const b = z.object({ creditTaxablePaise: z.number().int().positive().optional(), reason: z.string().trim().min(1).max(300) }).parse(req.body);
       return reply.code(201).send({ invoice: await d.invoices.creditNote(u, param(req), b) });
+    }),
+  );
+
+  // Payment reminders (US-07.13): the timeline, and the per-invoice and per-client switches. The worker does the sending.
+  const reminders = new ReminderRepo(d.db);
+  app.get('/invoices/:id/reminders', (req, reply) => guarded(req, reply, (u) => reminders.get(u, param(req))));
+  app.put('/invoices/:id/reminders', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      await reminders.setInvoice(u, param(req), z.object({ enabled: z.boolean() }).parse(req.body).enabled);
+      return reply.code(204).send();
+    }),
+  );
+  app.put('/workspaces/:id/clients/:clientId/reminders', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      await reminders.setClient(u, param(req), param(req, 'clientId'), z.object({ paused: z.boolean() }).parse(req.body).paused);
+      return reply.code(204).send();
     }),
   );
 
