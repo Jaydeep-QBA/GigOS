@@ -1,0 +1,26 @@
+{
+  "name": "stageledger",
+  "private": true,
+  "description": "StageLedger / GigOS India — mobile-first operations, scheduling, travel and tax platform for Indian independent musicians",
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "guard:scopes": "node tools/check-google-scopes.mjs",
+    "check": "pnpm guard:scopes && pnpm typecheck && pnpm test",
+    "format": "prettier --write ."
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "prettier": "^3.10.1",
+    "turbo": "^2.11.13",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@12.3.4"
+}

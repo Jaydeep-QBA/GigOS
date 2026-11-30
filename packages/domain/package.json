@@ -1,0 +1,21 @@
+{
+  "name": "@stageledger/domain",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pure business rules shared by mobile, web and server: money, GST/POS, Rule 33, TDS, MSME interest, conflicts, deal P&L, baggage, UPI.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  }
+}

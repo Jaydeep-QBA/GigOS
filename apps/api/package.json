@@ -1,0 +1,19 @@
+{
+  "name": "@stageledger/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fastify API and webhooks (WhatsApp first). Evidence is hashed before anything else happens.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dev": "node --experimental-strip-types src/main.ts"
+  },
+  "dependencies": {
+    "@stageledger/domain": "workspace:*",
+    "@stageledger/schemas": "workspace:*",
+    "fastify": "^5.12.8",
+    "zod": "^4.6.7"
+  }
+}

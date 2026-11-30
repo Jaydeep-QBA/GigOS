@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "StageLedger",
+    "slug": "stageledger",
+    "scheme": "stageledger",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "plugins": ["expo-router"],
+    "experiments": { "typedRoutes": false },
+    "ios": { "supportsTablet": false, "bundleIdentifier": "in.stageledger.app" },
+    "android": { "package": "in.stageledger.app" }
+  }
+}

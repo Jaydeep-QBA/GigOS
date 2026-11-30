@@ -1,0 +1,23 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # US-00.11 — fail the build if a restricted Google OAuth scope is requested (see tools/check-google-scopes.mjs).
+      - run: pnpm guard:scopes
+      - run: pnpm build
+      - run: pnpm typecheck
+      # Includes the golden tax matrix (US-07.05) and the RLS permission matrix (US-00.05).
+      - run: pnpm test
