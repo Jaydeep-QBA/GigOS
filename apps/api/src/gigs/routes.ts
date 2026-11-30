@@ -109,6 +109,13 @@ export function registerGigRoutes(app: FastifyInstance, d: GigDeps): void {
     guarded(req, reply, async (u) => ({ gig: await d.gigs.update(u, idOf(req), patchGig.parse(req.body)) })),
   );
 
+  app.delete('/gigs/:id/travel/:legId', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      await d.daySheets.removeTravel(u, idOf(req), uuid.parse((req.params as { legId: string }).legId));
+      return reply.code(204).send();
+    }),
+  );
+
   app.get('/gigs/:id/daysheet', (req, reply) => guarded(req, reply, async (u) => d.daySheets.daySheet(u, idOf(req), new Date(clock()))));
 
   // "I have read the latest Day Sheet" (US-04.06). Idempotent.

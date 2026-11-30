@@ -102,3 +102,22 @@ const s = StyleSheet.create({
   segOn: { backgroundColor: colors.accent },
   segText: { color: colors.text, fontWeight: '700' },
 });
+
+/** A wrapping row of choices, for lists too long for a segmented control (e.g. expense categories). */
+export function Chips<T extends string>({ options, value, onChange }: { options: { value: T; label: string }[]; value: T; onChange(v: T): void }) {
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {options.map((o) => (
+        <Pressable key={o.value} onPress={() => onChange(o.value)} accessibilityRole="button" accessibilityState={{ selected: o.value === value }} style={[chip.base, o.value === value ? chip.on : null]}>
+          <Text style={chip.text}>{o.label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+const chip = StyleSheet.create({
+  base: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 },
+  on: { backgroundColor: colors.accent, borderColor: colors.accent },
+  text: { color: colors.text, fontWeight: '700', fontSize: 13 },
+});

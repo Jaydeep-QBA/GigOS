@@ -19,7 +19,7 @@ let tok: Record<keyof typeof U, string>;
 let pune: string;
 let goa: string;
 
-const call = (as: keyof typeof U | null, method: 'GET' | 'POST' | 'PATCH', url: string, payload?: unknown) =>
+const call = (as: keyof typeof U | null, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown) =>
   app.inject({ method, url, payload: payload as object, headers: as ? { authorization: `Bearer ${tok[as]}` } : {} });
 const sheet = async (as: keyof typeof U, id = pune) => (await call(as, 'GET', `/gigs/${id}/daysheet`)).json();
 
@@ -91,9 +91,17 @@ describe('travel on the Day Sheet (US-05.03)', () => {
     expect((await sheet('arjun')).timeline[0].detail).toBe('PNR ZZZ999');
     expect(JSON.stringify(await sheet('meera'))).not.toContain('K8M4QP'); // the admin's own sheet shows the admin's legs
   });
-  it('crew cannot add travel; bad input is rejected', async () => {
-    expect((await call('rohan', 'POST', `/gigs/${pune}/travel`, { mode: 'CAB' })).statusCode).toBe(403);
+  it('crew can add their own travel, but not for someone else or for a gig they are not on; bad input is rejected', async () => {
+    expect((await call('rohan', 'POST', `/gigs/${pune}/travel`, { mode: 'CAB', depAt: '2026-12-14T12:00:00+05:30' })).statusCode).toBe(201); // own leg
+    expect((await call('rohan', 'POST', `/gigs/${pune}/travel`, { mode: 'CAB', travelerUserId: U.arjun })).statusCode).toBe(403);
+    expect((await call('dev', 'POST', `/gigs/${pune}/travel`, { mode: 'CAB' })).statusCode).toBe(404);
     expect((await call('meera', 'POST', `/gigs/${pune}/travel`, { mode: 'BOAT' })).statusCode).toBe(400);
+  });
+  it('a person can remove their own leg, not someone else’s', async () => {
+    const mine = (await sheet('rohan')).travel.find((l: { mode: string }) => l.mode === 'CAB').id;
+    const theirs = (await sheet('arjun')).travel[0].id;
+    expect((await call('rohan', 'DELETE' as never, `/gigs/${pune}/travel/${theirs}`)).statusCode).toBe(404);
+    expect((await call('rohan', 'DELETE' as never, `/gigs/${pune}/travel/${mine}`)).statusCode).toBe(204);
   });
 });
 

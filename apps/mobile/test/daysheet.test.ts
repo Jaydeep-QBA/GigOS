@@ -9,7 +9,7 @@ const gig: Gig = {
   setStartAt: '2026-12-14T15:00:00.000Z', setEndAt: '2026-12-14T16:15:00.000Z', curfewAt: '2026-12-14T16:30:00.000Z', dealStructure: null, grossFeePaise: null,
 };
 const sheet: DaySheet = {
-  gig, canManage: false, version: 2,
+  gig, viewerId: 'u-me', travel: [], canManage: false, version: 2,
   timeline: [
     { at: '2026-12-14T04:45:00.000Z', label: '6E-6142 BLR → PNQ', detail: 'PNR K8M4QP', kind: 'TRAVEL' },
     { at: '2026-12-14T10:45:00.000Z', label: 'Soundcheck', kind: 'LOGISTICS', field: 'SOUNDCHECK' },

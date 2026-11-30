@@ -57,8 +57,25 @@ export interface CrewEntry {
   needsCall: boolean;
 }
 
+export interface TravelLeg {
+  id: string;
+  mode: 'FLIGHT' | 'TRAIN' | 'HOTEL' | 'CAB';
+  carrierCode?: string | null;
+  flightNumber?: string | null;
+  pnr?: string | null;
+  originIata?: string | null;
+  destIata?: string | null;
+  depAt?: string | null;
+  arrAt?: string | null;
+  hotelName?: string | null;
+  confirmationNo?: string | null;
+  travelerUserId: string | null;
+}
+
 export interface DaySheet {
   gig: Gig;
+  viewerId: string;
+  travel: TravelLeg[];
   canManage: boolean;
   version: number;
   timeline: TimelineEntry[];

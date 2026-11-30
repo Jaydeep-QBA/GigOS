@@ -5,6 +5,7 @@ import { MemoryRefreshStore, TokenService } from './auth/tokens.js';
 import { UserRepo } from './auth/users.js';
 import { DaySheetRepo } from './gigs/daysheet.js';
 import { GigRepo } from './gigs/repo.js';
+import { FinanceRepo } from './finance/repo.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
 import { consolePush, consoleSms, consoleWhatsApp } from './notify/senders.js';
@@ -25,8 +26,10 @@ const devWorkspace = process.env['DEV_WORKSPACE_ID'] ?? '00000000-0000-0000-0000
 
 const tokens = new TokenService(new MemoryRefreshStore(), { secret: process.env['JWT_SECRET'] ?? 'dev-only-jwt-secret-change-me-0123456789' });
 
+const evidenceStore = new FileEvidenceStore(process.env['EVIDENCE_DIR'] ?? '.evidence-local');
+
 const app = buildServer({
-  store: new FileEvidenceStore(process.env['EVIDENCE_DIR'] ?? '.evidence-local'),
+  store: evidenceStore,
   repo: new MemoryEvidenceRepo(),
   whatsapp: { appSecret: process.env['WHATSAPP_APP_SECRET'] ?? 'dev-secret', verifyToken: process.env['WHATSAPP_VERIFY_TOKEN'] ?? 'dev-verify-token' },
   resolveWorkspace: async () => devWorkspace,
@@ -47,6 +50,7 @@ const app = buildServer({
   gigs: { gigs: new GigRepo(db), daySheets: new DaySheetRepo(db), tokens },
   devices: { db, tokens },
   workspaces: { workspaces: new WorkspaceRepo(db), lineup: new LineupRepo(db), tokens },
+  finance: { finance: new FinanceRepo(db, evidenceStore), tokens },
 });
 
 // Delivery worker: in dev it prints alerts instead of sending them. Production runs it as its own process with real senders.

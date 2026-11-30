@@ -4,6 +4,7 @@ import { sha256Hex, type EvidenceRepo, type EvidenceStore, KeyConflictError } fr
 import { parseWebhook, verifyMetaSignature } from './whatsapp.js';
 import { registerAuthRoutes, type AuthDeps } from './auth/routes.js';
 import { registerGigRoutes, type GigDeps } from './gigs/routes.js';
+import { registerFinanceRoutes, type FinanceDeps } from './finance/routes.js';
 import { registerDeviceRoutes, type DeviceDeps } from './notify/routes.js';
 import { registerWorkspaceRoutes, type WorkspaceDeps } from './workspaces/routes.js';
 
@@ -25,6 +26,8 @@ export interface ServerDeps {
   devices?: DeviceDeps;
   /** Bands, members, invitations and lineups (EP-00, EP-03). */
   workspaces?: WorkspaceDeps;
+  /** Expenses, receipts, gear, baggage and deal P&L (EP-05, EP-06). */
+  finance?: FinanceDeps;
 }
 
 const safeEqual = (a: string, b: string) => {
@@ -57,6 +60,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   if (deps.gigs) registerGigRoutes(app, deps.gigs);
   if (deps.devices) registerDeviceRoutes(app, deps.devices);
   if (deps.workspaces) registerWorkspaceRoutes(app, deps.workspaces);
+  if (deps.finance) registerFinanceRoutes(app, deps.finance);
 
   // Meta subscription handshake.
   app.get('/webhooks/whatsapp', async (req, reply) => {

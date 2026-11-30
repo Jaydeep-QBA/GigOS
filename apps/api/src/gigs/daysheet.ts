@@ -48,6 +48,8 @@ export interface CrewAck {
 
 export interface DaySheet {
   gig: Gig;
+  /** The signed-in user, so the app can tell which expenses and travel legs are theirs. */
+  viewerId: string;
   /** The viewer may edit times and details (solo owner or band admin). */
   canManage: boolean;
   version: number;
@@ -118,6 +120,7 @@ export class DaySheetRepo {
 
       const sheet: DaySheet = {
         gig,
+        viewerId: userId,
         canManage: row.can_manage,
         version: row.day_sheet_version,
         timeline: buildTimeline(gig, travel),
@@ -171,24 +174,41 @@ export class DaySheetRepo {
     });
   }
 
-  /** Manual travel entry (US-05.03). Managers only; flight/hotel parsing from tickets arrives with ingestion. */
+  /**
+   * Manual travel entry (US-05.03). A person adds their own legs; a manager can add them for anyone on the gig.
+   * Row-level security enforces both: crew cannot add a leg for someone else or for a gig they are not on.
+   */
   addTravel(userId: string, gigId: string, leg: NewLeg): Promise<TravelLegOut> {
     return this.db.asUser(userId, async (tx) => {
       const g = await tx.query<{ workspace_id: string; ok: boolean }>(`SELECT workspace_id, app.can_manage(workspace_id) AS ok FROM gigs WHERE gig_id = $1`, [gigId]);
       const row = g.rows[0];
       if (!row) throw new GigError('NOT_FOUND');
-      if (!row.ok) throw new GigError('FORBIDDEN');
-      const r = await tx.query<{ leg_id: string }>(
-        `INSERT INTO travel_legs (gig_id, workspace_id, traveler_user_id, mode, carrier_code, flight_number, pnr, origin_iata, dest_iata, dep_at, arr_at, booked_by, hotel_name, confirmation_no)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING leg_id`,
-        [gigId, row.workspace_id, leg.travelerUserId ?? userId, leg.mode, leg.carrierCode ?? null, leg.flightNumber ?? null, leg.pnr ?? null, leg.originIata ?? null, leg.destIata ?? null,
-         leg.depAt ?? null, leg.arrAt ?? null, leg.bookedBy ?? null, leg.hotelName ?? null, leg.confirmationNo ?? null],
-      );
+      const traveler = leg.travelerUserId ?? userId;
+      if (traveler !== userId && !row.ok) throw new GigError('FORBIDDEN');
+      let r;
+      try {
+        r = await tx.query<{ leg_id: string }>(
+          `INSERT INTO travel_legs (gig_id, workspace_id, traveler_user_id, mode, carrier_code, flight_number, pnr, origin_iata, dest_iata, dep_at, arr_at, booked_by, hotel_name, confirmation_no)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING leg_id`,
+          [gigId, row.workspace_id, traveler, leg.mode, leg.carrierCode?.toUpperCase() ?? null, leg.flightNumber ?? null, leg.pnr?.toUpperCase() ?? null, leg.originIata ?? null, leg.destIata ?? null,
+           leg.depAt ?? null, leg.arrAt ?? null, leg.bookedBy ?? null, leg.hotelName ?? null, leg.confirmationNo ?? null],
+        );
+      } catch (e) {
+        if (/row-level security/i.test((e as Error).message)) throw new GigError('FORBIDDEN');
+        throw e;
+      }
       return {
-        id: (r.rows[0] as { leg_id: string }).leg_id, mode: leg.mode, carrierCode: leg.carrierCode ?? null, flightNumber: leg.flightNumber ?? null, pnr: leg.pnr ?? null,
+        id: (r.rows[0] as { leg_id: string }).leg_id, mode: leg.mode, carrierCode: leg.carrierCode?.toUpperCase() ?? null, flightNumber: leg.flightNumber ?? null, pnr: leg.pnr?.toUpperCase() ?? null,
         originIata: leg.originIata ?? null, destIata: leg.destIata ?? null, depAt: leg.depAt ?? null, arrAt: leg.arrAt ?? null, hotelName: leg.hotelName ?? null,
-        confirmationNo: leg.confirmationNo ?? null, travelerUserId: leg.travelerUserId ?? userId, bookedBy: leg.bookedBy ?? null,
+        confirmationNo: leg.confirmationNo ?? null, travelerUserId: traveler, bookedBy: leg.bookedBy ?? null,
       };
+    });
+  }
+
+  removeTravel(userId: string, gigId: string, legId: string): Promise<void> {
+    return this.db.asUser(userId, async (tx) => {
+      const r = await tx.query(`DELETE FROM travel_legs WHERE leg_id = $1 AND gig_id = $2 RETURNING leg_id`, [legId, gigId]);
+      if (!r.rows.length) throw new GigError('NOT_FOUND');
     });
   }
 }

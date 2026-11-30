@@ -8,11 +8,11 @@ TypeScript everywhere · **PostgreSQL 16** (RLS, money as BIGINT paise) · React
 ## Layout
 | Path | What it is | Status |
 |---|---|---|
-| `packages/domain` | Pure rules shared by phone and server: money (paise), GST/place-of-supply, Rule 33, TDS, MSME interest, conflicts, deal P&L, baggage, UPI, Day Sheet timeline, change wording and curfew meter | 73 golden tests, encode the acceptance-criteria worked examples |
+| `packages/domain` | Pure rules shared by phone and server: money (paise), GST/place-of-supply, Rule 33, TDS, MSME interest, conflicts, deal P&L (incl. expense bucketing), baggage, UPI, Day Sheet timeline, change wording and curfew meter | 77 golden tests, encode the acceptance-criteria worked examples |
 | `packages/schemas` | Zod enums and the strict AI-extraction contract | tested |
-| `packages/db` | SQL migrations (`0001_core`, `0002_rls`, `0003_blackouts`, `0004_daysheet`, `0005_alerts`, `0006_invites`) and the permission-matrix tests | 62 permission-matrix and trigger tests on in-process Postgres |
-| `apps/api` | Fastify API: WhatsApp evidence webhook, phone-OTP auth + DPDP consent, gigs / holds / conflicts / blackouts, Day Sheet with before→after diffs and acknowledgements, crew alerts (outbox + delivery worker + Expo push and WhatsApp Cloud senders), bands with phone-number invitations (WhatsApp, SMS fallback), members, lineups and offers — all queries run under row-level security | 134 tests; S3 Object Lock store and production wiring still to do |
-| `apps/mobile` | Expo app: sign-in and consent (EN/HI), Calendar with holds, clash banner and add-gig form, Day Sheet from real gigs with CHANGED badges, acknowledge, edit-times, push registration and crew delivery status, Band tab (create band, invite, members), accept/decline invitations and gig offers, lineup | 80 logic tests; bundles for Android; not yet run on a device |
+| `packages/db` | SQL migrations (`0001_core`, `0002_rls`, `0003_blackouts`, `0004_daysheet`, `0005_alerts`, `0006_invites`, `0007_expenses_travel_gear`) and the permission-matrix tests | 75 permission-matrix and trigger tests on in-process Postgres |
+| `apps/api` | Fastify API: WhatsApp evidence webhook, phone-OTP auth + DPDP consent, gigs / holds / conflicts / blackouts, Day Sheet with before→after diffs and acknowledgements, crew alerts (outbox + delivery worker + Expo push and WhatsApp Cloud senders), bands with phone-number invitations (WhatsApp, SMS fallback), members, lineups and offers, expenses with hashed receipt photos, travel, gear and baggage checks, and the real deal P&L — all queries run under row-level security | 158 tests; S3 Object Lock store and production wiring still to do |
+| `apps/mobile` | Expo app: sign-in and consent (EN/HI), Calendar with holds, clash banner and add-gig form, Day Sheet from real gigs with CHANGED badges, acknowledge, edit-times, push registration and crew delivery status, Band tab (create band, invite, members), accept/decline invitations and gig offers, lineup, expenses with camera receipts, travel, gear, baggage guardrail, profit card, deal editor | 109 logic tests; bundles for Android; not yet run on a device |
 | `apps/web` | Next.js; GST calculator page for CA review | builds |
 
 ## Run it
@@ -42,3 +42,7 @@ pnpm --filter @stageledger/web dev      # http://localhost:3000
 - **Invitations (WhatsApp):** get the Utility template `workspace_invite_v1` approved. Body, three variables: `{{1}} invited you to join {{2}} on StageLedger as {{3}}. Sign in with this number to accept.`
 - **Invitations (SMS):** register the same wording as a TRAI DLT template, map it in MSG91, and set `MSG91_AUTH_KEY` and the template id. India requires a DLT-registered template for any SMS.
 - **Run the workers** (`NotificationWorker` and `InviteWorker`, `runOnce` every few seconds) as their own process, using the system database role.
+
+## Launch tasks for receipts
+- **Storage:** receipts go through the same `EvidenceStore` as WhatsApp evidence. In production point it at the S3 bucket with Object Lock (WORM) and KMS in `ap-south-1`. In development they are written to `.evidence-local/`.
+- **Android build:** the camera and photo-library permission texts are already in `app.json` (`expo-image-picker` plugin); store listings must describe why they are used.

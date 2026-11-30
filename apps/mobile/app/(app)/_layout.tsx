@@ -57,6 +57,10 @@ export default function AppLayout() {
       <Tabs.Screen name="add-gig" options={{ href: null, title: 'Add gig' }} />
       <Tabs.Screen name="edit-times" options={{ href: null, title: 'Edit gig' }} />
       <Tabs.Screen name="lineup" options={{ href: null, title: 'Lineup' }} />
+      <Tabs.Screen name="add-expense" options={{ href: null, title: 'Log expense' }} />
+      <Tabs.Screen name="add-travel" options={{ href: null, title: 'Add travel' }} />
+      <Tabs.Screen name="gear" options={{ href: null, title: 'My gear' }} />
+      <Tabs.Screen name="deal" options={{ href: null, title: 'Edit deal' }} />
     </Tabs>
   );
 }

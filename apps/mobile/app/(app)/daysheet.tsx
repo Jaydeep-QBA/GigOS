@@ -8,6 +8,7 @@ import type { DaySheet, Gig } from '../../src/calendar/gigs-api';
 import { defaultRange } from '../../src/calendar/viewmodel';
 import { ackSummary, crewRows, curfewView, describeChange, feeText, rows, subtitle, upcomingConfirmed } from '../../src/daysheet/viewmodel';
 import { colors, radius, space } from '../../src/theme';
+import { BaggageSection, ExpensesSection, PnlSection, TravelSection } from '../../src/finance/sections';
 import { Button, ErrorText, Muted } from '../../src/ui/kit';
 
 const KIND_COLOR = { TRAVEL: colors.accent, LOGISTICS: colors.textMuted, SHOW: colors.ok, CURFEW: colors.danger } as const;
@@ -26,6 +27,7 @@ export default function DaySheetScreen() {
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [acking, setAcking] = useState(false);
+  const [reload, setReload] = useState(0); // bumped when an expense or travel change should refresh the sections below
 
   const load = useCallback(
     async (wanted?: string) => {
@@ -188,6 +190,11 @@ export default function DaySheetScreen() {
               ) : null}
             </View>
           ) : null}
+
+          <TravelSection sheet={sheet} onChanged={() => { setReload((n) => n + 1); void load(sheet.gig.id); }} />
+          <BaggageSection gigId={sheet.gig.id} reloadKey={reload} />
+          <ExpensesSection sheet={sheet} reloadKey={reload} onChanged={() => setReload((n) => n + 1)} />
+          {sheet.canManage ? <PnlSection gigId={sheet.gig.id} reloadKey={reload} /> : null}
 
           {sheet.canManage && sheet.gig.workspaceType !== 'SOLO' ? <Button title="Manage lineup" onPress={() => router.push({ pathname: '/lineup', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
           {sheet.canManage ? <Button title="Edit times & details" onPress={() => router.push({ pathname: '/edit-times', params: { gigId: sheet.gig.id } })} secondary /> : null}

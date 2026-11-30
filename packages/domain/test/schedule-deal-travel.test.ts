@@ -138,3 +138,35 @@ describe('gig window and hold countdown (US-03.01, 03.03)', () => {
     expect(holdCountdown('2026-12-09T23:00:00Z', now)).toEqual({ expired: true, label: 'Expired' });
   });
 });
+
+import { bucketExpenses, expenseBucket, isReimbursable } from '../src/deal.js';
+describe('expenses into the P&L (FR-04.4, FR-05.1)', () => {
+  const exp = [
+    { category: 'FLIGHT' as const, classification: 'LANDED_COST' as const, amount: rupees(39000) },
+    { category: 'EXCESS_BAGGAGE' as const, classification: 'LANDED_COST' as const, amount: rupees(2250) },
+    { category: 'CAB_TOLL' as const, classification: 'LANDED_COST' as const, amount: rupees(4250) },
+    { category: 'MEALS' as const, classification: 'LANDED_COST' as const, amount: rupees(1000) },
+  ];
+  it('puts categories in the right bucket', () => {
+    expect(expenseBucket('HOTEL')).toBe('TRAVEL_STAY');
+    expect(expenseBucket('CAB_TOLL')).toBe('BAGGAGE_CAB');
+    expect(expenseBucket('BACKLINE')).toBe('OTHER');
+    expect(isReimbursable('PURE_AGENT_RULE33')).toBe(true);
+    expect(isReimbursable('LANDED_COST')).toBe(false);
+  });
+  it('a landed deal bears every expense; the reference example still gives ₹32,750', () => {
+    const b = bucketExpenses(exp.slice(0, 3), 'LANDED');
+    expect(b).toEqual({ travelStay: rupees(39000), baggageCab: rupees(6500), other: 0, reimbursedByClient: 0 });
+    const r = dealPnl({ structure: 'LANDED', grossFee: rupees(125000), travelStay: b.travelStay, baggageCab: b.baggageCab, otherCosts: b.other, crewPayouts: rupees(28000), commissionBps: 1500, commissionBase: 'GROSS_FEE' });
+    expect(r.net).toBe(rupees(32750));
+  });
+  it('other costs reduce the margin', () => {
+    const b = bucketExpenses(exp, 'LANDED');
+    const r = dealPnl({ structure: 'LANDED', grossFee: rupees(125000), travelStay: b.travelStay, baggageCab: b.baggageCab, otherCosts: b.other, crewPayouts: rupees(28000), commissionBps: 1500, commissionBase: 'GROSS_FEE' });
+    expect(r.net).toBe(rupees(31750));
+  });
+  it('on a plus-travel deal, expenses billed to the client are passed through, but the artist’s own costs still count', () => {
+    const mixed = [{ ...exp[0]!, classification: 'PURE_AGENT_RULE33' as const }, { ...exp[1]!, classification: 'INCIDENTAL_TAXABLE' as const }, exp[3]!];
+    expect(bucketExpenses(mixed, 'PLUS_TRAVEL')).toEqual({ travelStay: 0, baggageCab: 0, other: rupees(1000), reimbursedByClient: rupees(41250) });
+  });
+});
