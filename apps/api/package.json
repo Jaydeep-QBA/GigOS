@@ -8,7 +8,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "dev": "node --experimental-strip-types src/main.ts"
+    "dev": "tsx src/main.ts"
   },
   "dependencies": {
     "@stageledger/domain": "workspace:*",
@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.1",
-    "@stageledger/db": "workspace:*"
+    "@stageledger/db": "workspace:*",
+    "tsx": "^4.23.15"
   }
 }

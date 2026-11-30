@@ -12,7 +12,7 @@ TypeScript everywhere · **PostgreSQL 16** (RLS, money as BIGINT paise) · React
 | `packages/schemas` | Zod enums and the strict AI-extraction contract | tested |
 | `packages/db` | SQL migrations (`0001_core`, `0002_rls`) and the permission-matrix tests | 36 tests on in-process Postgres |
 | `apps/api` | Fastify API; WhatsApp webhook that verifies Meta's signature, hashes raw bytes, stores them write-once, then enqueues | 8 tests; S3 Object Lock store and Postgres repo still to wire |
-| `apps/mobile` | Expo app; Day Sheet screen with curfew meter and baggage guardrail from sample data | bundles for Android; not yet run on a device |
+| `apps/mobile` | Expo app: phone → OTP → sign-up with DPDP consent (English/Hindi), secure session, then the Day Sheet (sample data) | 28 logic tests; bundles for Android; not yet run on a device |
 | `apps/web` | Next.js; GST calculator page for CA review | builds |
 
 ## Run it
@@ -23,7 +23,9 @@ pnpm build
 docker compose up -d postgres   # real PostgreSQL 16 with logical replication
 $env:DATABASE_URL = "postgres://stageledger:stageledger@localhost:5432/stageledger"
 pnpm --filter @stageledger/db migrate
-pnpm --filter @stageledger/mobile dev   # Expo
+pnpm --filter @stageledger/api dev      # dev API on :3001 — in-memory Postgres; OTP codes are printed in this terminal
+pnpm --filter @stageledger/mobile dev   # Expo. Android emulator reaches the API at 10.0.2.2; for a real phone set
+                                        # EXPO_PUBLIC_API_URL=http://<your-PC-LAN-IP>:3001
 pnpm --filter @stageledger/web dev      # http://localhost:3000
 ```
 

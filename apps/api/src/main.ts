@@ -1,23 +1,42 @@
+import { createDevDb } from './dev-db.js';
 import { FileEvidenceStore, MemoryEvidenceRepo } from './evidence.js';
+import { MemoryOtpStore, OtpService } from './auth/otp.js';
+import { MemoryRefreshStore, TokenService } from './auth/tokens.js';
+import { UserRepo } from './auth/users.js';
 import { buildServer } from './server.js';
 
 /**
- * Local development entry point. Uses a disk evidence store and in-memory metadata.
- * Production wiring (S3 Object Lock store, Postgres repo as app_system, SQS enqueue) lands in R1.1 — see
- * docs/implementation-plan.docx, US-09.01.
+ * LOCAL DEVELOPMENT ENTRY POINT ONLY.
+ * - Database: in-process PostgreSQL (PGlite) with the real migrations; data is lost on restart.
+ * - OTP "delivery": the code is printed here instead of being sent. Never enabled in production.
+ * Production wiring (RDS, Redis, S3 Object Lock, Meta/MSG91 senders, SQS) lands in R1.1 — see docs/implementation-plan.docx.
  */
-const appSecret = process.env['WHATSAPP_APP_SECRET'] ?? 'dev-secret';
-const verifyToken = process.env['WHATSAPP_VERIFY_TOKEN'] ?? 'dev-verify-token';
+if (process.env['NODE_ENV'] === 'production') throw new Error('main.ts is the development entry point; do not run it in production');
+
+const db = await createDevDb();
 const devWorkspace = process.env['DEV_WORKSPACE_ID'] ?? '00000000-0000-0000-0000-0000000000b1';
 
 const app = buildServer({
   store: new FileEvidenceStore(process.env['EVIDENCE_DIR'] ?? '.evidence-local'),
   repo: new MemoryEvidenceRepo(),
-  whatsapp: { appSecret, verifyToken },
+  whatsapp: { appSecret: process.env['WHATSAPP_APP_SECRET'] ?? 'dev-secret', verifyToken: process.env['WHATSAPP_VERIFY_TOKEN'] ?? 'dev-verify-token' },
   resolveWorkspace: async () => devWorkspace,
   enqueue: async (job) => console.log('enqueue', job.messageId, job.sha256Hex.slice(0, 12)),
+  auth: {
+    otp: new OtpService(
+      new MemoryOtpStore(),
+      {
+        whatsapp: async (phone, code) => (console.log(`[DEV OTP] ${phone}  code ${code}  (WhatsApp)`), 'sent'),
+        sms: async (phone, code) => (console.log(`[DEV OTP] ${phone}  code ${code}  (SMS)`), 'sent'),
+      },
+      { secret: process.env['OTP_SECRET'] ?? 'dev-otp-secret' },
+    ),
+    tokens: new TokenService(new MemoryRefreshStore(), { secret: process.env['JWT_SECRET'] ?? 'dev-only-jwt-secret-change-me-0123456789' }),
+    users: new UserRepo(db),
+    ipSecret: process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret',
+  },
 });
 
 const port = Number(process.env['PORT'] ?? 3001);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`StageLedger API listening on :${port}`);
+console.log(`StageLedger dev API on :${port}  (in-memory Postgres, OTP codes printed here)`);

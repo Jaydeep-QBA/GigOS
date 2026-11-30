@@ -1,7 +1,7 @@
 import { formatINR } from '@stageledger/domain';
 import { Linking, ScrollView, StyleSheet, Text, View, Pressable } from 'react-native';
-import { buildDaySheet, formatKg, sampleGig } from '../src/daysheet';
-import { colors, radius, space } from '../src/theme';
+import { buildDaySheet, formatKg, sampleGig } from '../../src/daysheet';
+import { colors, radius, space } from '../../src/theme';
 
 const kindColor = { TRAVEL: colors.accent, LOGISTICS: colors.textMuted, SHOW: colors.ok, CURFEW: colors.danger } as const;
 
