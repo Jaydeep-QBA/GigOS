@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError } from '../../src/auth/api';
 import { useAuth } from '../../src/auth/AuthProvider';
+import { shareBytes } from '../../src/invoicing/share';
 import type { DaySheet, Gig } from '../../src/calendar/gigs-api';
 import { defaultRange } from '../../src/calendar/viewmodel';
 import { ackSummary, crewRows, curfewView, describeChange, feeText, rows, subtitle, upcomingConfirmed } from '../../src/daysheet/viewmodel';
@@ -17,7 +18,7 @@ const KIND_COLOR = { TRAVEL: colors.accent, LOGISTICS: colors.textMuted, SHOW: c
 const cache = new Map<string, DaySheet>();
 
 export default function DaySheetScreen() {
-  const { gigs: api } = useAuth();
+  const { gigs: api, invoicing } = useAuth();
   const router = useRouter();
   const params = useLocalSearchParams<{ gigId?: string }>();
   const [choices, setChoices] = useState<Gig[]>([]);
@@ -198,6 +199,14 @@ export default function DaySheetScreen() {
 
           {sheet.canManage && sheet.gig.workspaceType !== 'SOLO' ? <Button title="Manage lineup" onPress={() => router.push({ pathname: '/lineup', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
           {sheet.canManage ? <Button title="Create invoice" onPress={() => router.push({ pathname: '/invoice-new', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} /> : null}
+          <Button title="Share Day Sheet (PDF)" secondary onPress={() => void (async () => {
+            try {
+              const f = await invoicing.daySheetPdf(sheet.gig.id);
+              if (!(await shareBytes(f.name, f.bytes, 'application/pdf'))) setError('Sharing is not available on this device.');
+            } catch {
+              setError('Could not make the PDF. Try again when you are online.');
+            }
+          })()} />
           <Button title="Band payouts" onPress={() => router.push({ pathname: '/payouts', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary />
           {sheet.canManage ? <Button title="Commission rules" onPress={() => router.push({ pathname: '/commission', params: { workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
           {sheet.canManage ? <Button title="Agreement (contract)" onPress={() => router.push({ pathname: '/contract', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary /> : null}

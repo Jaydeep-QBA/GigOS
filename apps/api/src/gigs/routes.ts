@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { userFromRequest } from '../auth/guard.js';
 import type { TokenService } from '../auth/tokens.js';
 import { DaySheetRepo } from './daysheet.js';
+import { renderDaySheetPdf } from './daysheet-pdf.js';
 import { GigError, type GigRepo } from './repo.js';
 
 export interface GigDeps {
@@ -119,6 +120,13 @@ export function registerGigRoutes(app: FastifyInstance, d: GigDeps): void {
   app.get('/gigs/:id/daysheet', (req, reply) => guarded(req, reply, async (u) => d.daySheets.daySheet(u, idOf(req), new Date(clock()))));
 
   // "I have read the latest Day Sheet" (US-04.06). Idempotent.
+  app.get('/gigs/:id/daysheet.pdf', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      const now = new Date(clock());
+      const pdf = await renderDaySheetPdf(await d.daySheets.daySheet(u, idOf(req), now), now);
+      return reply.header('content-type', 'application/pdf').header('content-disposition', 'attachment; filename="DaySheet.pdf"').send(Buffer.from(pdf));
+    }),
+  );
   app.post('/gigs/:id/ack', (req, reply) => guarded(req, reply, async (u) => d.daySheets.acknowledge(u, idOf(req))));
 
   // Manual travel entry (US-05.03).

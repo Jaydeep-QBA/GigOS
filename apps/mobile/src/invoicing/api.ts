@@ -380,6 +380,7 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     loadWarning: (gigId: string) => call<{ warning: LoadSpan | null }>('GET', `/gigs/${gigId}/load-warning`).then((r) => r.warning),
     scheduleLoad: (from: string, to: string) => call<{ spans: LoadSpan[] }>('GET', `/me/schedule-load?from=${from}&to=${to}`).then((r) => r.spans),
     tallyXml: (ws: string, from: string, to: string) => download(`/workspaces/${ws}/tally.xml?from=${from}&to=${to}`, 'tally.xml'),
+    daySheetPdf: (gigId: string) => download(`/gigs/${gigId}/daysheet.pdf`, 'DaySheet.pdf'),
     commissionRules: (ws: string, gigId?: string) => call<{ rules: CommissionRule[] }>('GET', `/workspaces/${ws}/commission-rules${gigId ? `?gigId=${gigId}` : ''}`).then((r) => r.rules),
     addCommissionRule: (ws: string, r: CommissionRuleInput) => call<{ rule: CommissionRule }>('POST', `/workspaces/${ws}/commission-rules`, r).then((x) => x.rule),
     removeCommissionRule: (ws: string, id: string) => call<{ ok: boolean }>('DELETE', `/workspaces/${ws}/commission-rules/${id}`),

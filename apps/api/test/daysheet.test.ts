@@ -7,6 +7,7 @@ import { adaptPglite } from '../src/dev-db.js';
 import { DaySheetRepo } from '../src/gigs/daysheet.js';
 import { GigRepo } from '../src/gigs/repo.js';
 import { MemoryRefreshStore, TokenService } from '../src/auth/tokens.js';
+import { renderDaySheetPdf } from '../src/gigs/daysheet-pdf.js';
 import { buildServer } from '../src/server.js';
 
 const U = { meera: '00000000-0000-4000-8000-0000000000a2', rohan: '00000000-0000-4000-8000-0000000000a3', arjun: '00000000-0000-4000-8000-0000000000a1', dev: '00000000-0000-4000-8000-0000000000a4' };
@@ -76,6 +77,32 @@ describe('the Day Sheet (US-04.01, 04.04)', () => {
   it('a crew member cannot open a Day Sheet for a gig they are not on', async () => {
     expect((await call('dev', 'GET', `/gigs/${pune}/daysheet`)).statusCode).toBe(404);
     expect((await call('rohan', 'GET', `/gigs/${goa}/daysheet`)).statusCode).toBe(404);
+  });
+});
+
+describe('the Day Sheet PDF (US-04.03)', () => {
+  it('is one small file for managers and for crew', async () => {
+    for (const as of ['meera', 'rohan'] as const) {
+      const r = await call(as, 'GET', `/gigs/${pune}/daysheet.pdf`);
+      expect(r.statusCode).toBe(200);
+      expect(r.headers['content-type']).toBe('application/pdf');
+      expect(r.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+      expect(r.rawPayload.length).toBeLessThan(2 * 1024 * 1024);
+    }
+  });
+  it('never puts the gross fee in a crew export', async () => {
+    const crew = await sheet('rohan');
+    const at = new Date(NOW);
+    const plain = await renderDaySheetPdf(crew, at);
+    const withFee = await renderDaySheetPdf({ ...crew, gig: { ...crew.gig, grossFeePaise: 12_500_000 } }, at);
+    expect(Buffer.from(withFee).equals(Buffer.from(plain))).toBe(true);
+    const mgr = await sheet('meera');
+    const manager = await renderDaySheetPdf(mgr, at);
+    expect(Buffer.from(manager).equals(Buffer.from(plain))).toBe(false);
+  });
+  it('needs sign-in and a gig you can see', async () => {
+    expect((await call(null, 'GET', `/gigs/${pune}/daysheet.pdf`)).statusCode).toBe(401);
+    expect((await call('dev', 'GET', `/gigs/${pune}/daysheet.pdf`)).statusCode).toBe(404);
   });
 });
 
