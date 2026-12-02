@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { advancePrompt, loadSpans, pctChange, weeklyInflow, weekStart } from '../src/insights';
-import { balanceVoucher, DEFAULT_LEDGERS, tallyXml, trialBalance, voucherTotals, type TallyVoucher } from '../src/tally';
+import { advancePrompt, loadSpans, pctChange, weeklyInflow, weekStart } from '../src/insights.js';
+import { balanceVoucher, DEFAULT_LEDGERS, tallyXml, trialBalance, voucherTotals, type TallyVoucher } from '../src/tally.js';
 
 describe('home tile helpers', () => {
   it('works out the change against the last 30 days', () => {

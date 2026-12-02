@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildContract, cancellationFee, CONTRACT_TEMPLATE_VERSION, DEFAULT_CLAUSES, validateClauses, type ContractFacts } from '../src/contract';
+import { buildContract, cancellationFee, CONTRACT_TEMPLATE_VERSION, DEFAULT_CLAUSES, validateClauses, type ContractFacts } from '../src/contract.js';
 
 const facts: ContractFacts = {
   kind: 'PERFORMANCE', artist: { name: 'The Kaveri Collective' }, client: { name: 'Percept Live', contact: 'Asha Menon' },
