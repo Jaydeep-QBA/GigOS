@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseUpiReceipt } from '../src/upi-receipt';
+import { parseUpiReceipt } from '../src/upi-receipt.js';
 
 const today = '2027-03-01';
 

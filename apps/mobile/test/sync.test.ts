@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drainMessage, MemoryQueueStore, SyncQueue, type QueuedOp, type ServerResult } from '../src/sync/queue';
+import { drainMessage, MemoryQueueStore, SyncQueue, toWire, type QueuedOp, type ServerResult } from '../src/sync/queue';
 import { badgeText, conflictLines, opSummary } from '../src/sync/viewmodel';
 
 let n = 0;
@@ -94,5 +94,21 @@ describe('sync wording', () => {
     expect(badgeText(3, 0)).toBe('3 waiting to sync');
     expect(badgeText(1, 1)).toBe('1 waiting to sync, 1 needs you');
     expect(badgeText(0, 0)).toBeNull();
+  });
+});
+
+describe('adding a gig offline', () => {
+  const gig = { kind: 'GIG_CREATE' as const, gig: { workspaceId: 'w1', title: 'Hyderabad Club Night', status: 'INQUIRY' as const, eventDate: '2027-03-05' } };
+  it('queues a new gig, sends it as it is, and keeps it out of the conflict flow', async () => {
+    const q = make();
+    const a = await q.enqueue(gig, 'Hyderabad Club Night');
+    expect(toWire(a)).toEqual({ kind: 'GIG_CREATE', opId: a.opId, gig: gig.gig });
+    expect(opSummary(a)).toBe('New gig: Hyderabad Club Night, 05 Mar 2027');
+    await q.drain(async () => [{ opId: a.opId, status: 'REJECTED', message: 'The Free plan allows 5 gigs a month and you have added 5.' }]);
+    expect((await q.list())[0]).toMatchObject({ state: 'REJECTED', message: expect.stringContaining('allows 5 gigs') });
+    await q.resolve(a.opId, 'MINE'); // nothing to choose between: the refusal stays until dismissed
+    expect((await q.list())[0]).toMatchObject({ state: 'REJECTED' });
+    await q.discard(a.opId);
+    expect(await q.list()).toEqual([]);
   });
 });

@@ -44,7 +44,7 @@ async function setup() {
     const token = (await tokens.issue(U[as], clock.t)).accessToken;
     return app.inject({ method, url, payload: payload as never, headers: { authorization: `Bearer ${token}` } });
   };
-  const sync = async (as: keyof typeof U, ...ops: unknown[]) => (await call(as, 'POST', '/sync/writes', { ops })).json().results as Record<string, unknown>[];
+  const sync = async (as: keyof typeof U, ...ops: unknown[]) => { const r = await call(as, 'POST', '/sync/writes', { ops }); if (r.statusCode !== 200) throw new Error(r.body); return r.json().results as Record<string, unknown>[]; };
   const gig = async () => (await call('meera', 'GET', `/gigs/${GIG}`)).json().gig as Record<string, unknown>;
   return { pg, call, sync, gig };
 }
@@ -132,5 +132,30 @@ describe('conflicts (US-00.08)', () => {
     expect(r).toMatchObject({ status: 'REJECTED' });
     expect(r!['message']).toContain('Issue a credit note instead');
     expect((await t.pg.query(`SELECT taxable_paise::text AS t FROM invoices`)).rows).toEqual([{ t: '100000' }]);
+  });
+});
+
+describe('adding a gig offline (US-00.07)', () => {
+  it('creates the gig once however many times the phone sends it, and returns its id', async () => {
+    const t = await setup();
+    const op = { kind: 'GIG_CREATE', opId: randomUUID(), gig: { workspaceId: WB, title: 'Hyderabad Club Night', eventDate: '2027-03-05', cityIata: 'hyd', status: 'INQUIRY', grossFeePaise: 8_000_000 } };
+    const [a] = await t.sync('meera', op);
+    expect(a).toMatchObject({ status: 'APPLIED' });
+    expect(typeof a!['gigId']).toBe('string');
+    const [b] = await t.sync('meera', op);
+    expect(b).toMatchObject({ status: 'APPLIED', duplicate: true, gigId: a!['gigId'] });
+    expect((await t.pg.query(`SELECT title, venue_city_iata AS city FROM gigs WHERE title = 'Hyderabad Club Night'`)).rows).toEqual([{ title: 'Hyderabad Club Night', city: 'HYD' }]);
+  });
+
+  it('refuses crew, and a Free workspace past its monthly limit, with the reason', async () => {
+    const t = await setup();
+    const crew = await t.sync('rohan', { kind: 'GIG_CREATE', opId: randomUUID(), gig: { workspaceId: WB, title: 'Nope', eventDate: '2027-03-06' } });
+    expect(crew[0]).toMatchObject({ status: 'REJECTED' });
+    await t.pg.exec(`UPDATE workspaces SET plan = 'FREE'`);
+    const results = await t.sync('meera', ...[1, 2, 3, 4, 5, 6].map((i) => ({ kind: 'GIG_CREATE', opId: randomUUID(), gig: { workspaceId: WB, title: `Queued ${i}`, eventDate: `2027-04-0${i}` } })));
+    expect(results.filter((r) => r['status'] === 'APPLIED').length).toBe(4); // the seed gig already uses one of the five
+    const last = results[5]!;
+    expect(last).toMatchObject({ status: 'REJECTED' });
+    expect(String(last['message'])).toContain('allows 5 gigs a month');
   });
 });

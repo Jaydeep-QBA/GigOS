@@ -1,7 +1,7 @@
 import { findConflicts, mergeNotes, type EditConflict, type LoggedChange } from '@stageledger/domain';
 import type { Db } from '../auth/users.js';
 import type { DaySheetRepo } from '../gigs/daysheet.js';
-import { GigError, type EditFields, type GigRepo } from '../gigs/repo.js';
+import { GigError, type EditFields, type GigRepo, type NewGig } from '../gigs/repo.js';
 import { mapDbError, WsError } from '../workspaces/repo.js';
 
 /** Change-log field codes for the fields that need the person's say when two edits meet. */
@@ -11,11 +11,12 @@ const PATCHABLE = new Set<string>(['title', 'venueName', 'cityIata', 'stateCode'
 
 export type SyncOp =
   | { opId: string; kind: 'GIG_EDIT'; gigId: string; baseVersion: number; patch: EditFields; baseNotes?: Partial<Record<'hospitalityNotes' | 'dressCode', string | null>>; resolution?: 'MINE' | 'THEIRS' }
+  | { opId: string; kind: 'GIG_CREATE'; gig: NewGig }
   | { opId: string; kind: 'ACK'; gigId: string }
   | { opId: string; kind: 'INVOICE_EDIT'; invoiceId: string; patch: Record<string, unknown> };
 
 export type SyncResult =
-  | { opId: string; status: 'APPLIED'; duplicate?: boolean; version?: number; mergedNotes?: string[]; kept?: 'MINE' | 'THEIRS' }
+  | { opId: string; status: 'APPLIED'; duplicate?: boolean; gigId?: string; warnings?: { type: string; blocking: boolean }[]; version?: number; mergedNotes?: string[]; kept?: 'MINE' | 'THEIRS' }
   | { opId: string; status: 'CONFLICT'; duplicate?: boolean; currentVersion: number; conflicts: (EditConflict & { label: string })[] }
   | { opId: string; status: 'REJECTED'; duplicate?: boolean; message: string };
 
@@ -48,11 +49,16 @@ export class SyncService {
       const a = await this.daySheets.acknowledge(userId, op.gigId);
       return { opId: op.opId, status: 'APPLIED', version: a.version };
     }
+    if (op.kind === 'GIG_CREATE') {
+      // The same checks as adding a gig online: the Free plan's monthly limit, and a warning (not a refusal) when the date clashes.
+      const r = await this.gigs.create(userId, op.gig);
+      return { opId: op.opId, status: 'APPLIED', gigId: r.gig.id, version: 1, ...(r.warnings.length ? { warnings: r.warnings.map((w) => ({ type: w.type, blocking: w.blocking })) } : {}) };
+    }
     if (op.kind === 'INVOICE_EDIT') {
       // A final invoice is never changed by sync: the fix is a credit note (US-07.15).
       const st = await this.db.asUser(userId, async (tx) => (await tx.query<{ status: string }>(`SELECT status FROM invoices WHERE invoice_id = $1`, [op.invoiceId])).rows[0]?.status ?? null);
       if (!st) return { opId: op.opId, status: 'REJECTED', message: 'That invoice is no longer available.' };
-      return { opId: op.opId, status: 'REJECTED', message: st === 'DRAFT' ? 'Draft invoices cannot be edited from the offline queue yet. Open the invoice when you are online.' : 'This invoice has been issued and cannot be changed. Issue a credit note instead.' };
+      return { opId: op.opId, status: 'REJECTED', message: st === 'DRAFT' ? 'Open this invoice when you are online to change it.' : 'This invoice has been issued and cannot be changed. Issue a credit note instead.' };
     }
     return this.gigEdit(userId, op);
   }

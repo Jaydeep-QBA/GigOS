@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assessFlight, type Alerted, type WatchedLeg } from '../src/flight-watch';
+import { assessFlight, type Alerted, type WatchedLeg } from '../src/flight-watch.js';
 
 const leg: WatchedLeg = { carrierCode: '6E', flightNumber: '2145', originIata: 'DEL', destIata: 'BOM', depAt: '2027-02-20T09:05:00.000Z', arrAt: '2027-02-20T11:20:00.000Z' }; // 14:35 -> 16:50 IST
 const at = (iso: string) => iso;

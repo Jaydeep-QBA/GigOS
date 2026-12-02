@@ -13,7 +13,14 @@ const patch = z.object({
   loadInAt: iso, soundcheckAt: iso, setStartAt: iso, setEndAt: iso, curfewAt: iso,
   pocName: z.string().trim().max(120), pocPhone: z.string().trim().max(20), dressCode: z.string().max(2000), hospitalityNotes: z.string().max(4000),
 }).partial().strict();
+const newGig = z.object({
+  workspaceId: uuid, title: z.string().trim().min(1).max(200), category: z.string().max(40).optional(), status: z.enum(['INQUIRY', 'FIRST_HOLD', 'SECOND_HOLD', 'CONFIRMED']).default('INQUIRY'),
+  eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), venueName: z.string().trim().max(200).optional(), cityIata: z.string().trim().length(3).transform((x) => x.toUpperCase()).optional(), stateCode: z.string().regex(/^\d{2}$/).optional(),
+  loadInAt: iso.optional(), soundcheckAt: iso.optional(), setStartAt: iso.optional(), setEndAt: iso.optional(), curfewAt: iso.optional(), holdExpiresAt: iso.optional(),
+  dealStructure: z.enum(['LANDED', 'PLUS_TRAVEL']).optional(), grossFeePaise: z.number().int().min(0).optional(), overrideReason: z.string().max(500).optional(),
+}).strict();
 const op = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('GIG_CREATE'), opId: uuid, gig: newGig }).strict(),
   z.object({ kind: z.literal('GIG_EDIT'), opId: uuid, gigId: uuid, baseVersion: z.number().int().min(0), patch, baseNotes: z.object({ hospitalityNotes: z.string().max(4000).nullable().optional(), dressCode: z.string().max(2000).nullable().optional() }).strict().optional(), resolution: z.enum(['MINE', 'THEIRS']).optional() }).strict(),
   z.object({ kind: z.literal('ACK'), opId: uuid, gigId: uuid }).strict(),
   z.object({ kind: z.literal('INVOICE_EDIT'), opId: uuid, invoiceId: uuid, patch: z.record(z.string(), z.unknown()) }).strict(),

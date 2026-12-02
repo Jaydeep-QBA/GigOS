@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Alert, ScrollView, View } from 'react-native';
+import { syncQueue } from '../../src/sync/store';
 import { ApiError } from '../../src/auth/api';
 import { serverMessage } from '../../src/invoicing/api';
 import { useAuth } from '../../src/auth/AuthProvider';
@@ -44,7 +45,12 @@ export default function AddGigScreen() {
       router.back();
     } catch (e) {
       if (e instanceof ApiError && e.code === 'CONFLICT') setError('This date clashes with another commitment. Save it as a hold or inquiry, then confirm from the calendar.');
-      else if (e instanceof ApiError && e.code === 'NETWORK') setError('No internet connection. Adding gigs offline arrives with the offline sync update.');
+      else if (e instanceof ApiError && e.code === 'NETWORK') {
+        // No signal (a green room, a flight): keep the gig on the phone and add it when we are back online.
+        await syncQueue.enqueue({ kind: 'GIG_CREATE', gig: r.payload }, r.payload.title);
+        Alert.alert('Saved on this phone', 'There is no internet right now. We will add this gig as soon as you are back online. It may be refused then if you have reached your plan limit.');
+        router.back();
+      }
       else if (e instanceof ApiError && e.code === 'PLAN_LIMIT') setError(serverMessage(e, 'You have reached your plan limit for this month.')); // the form stays as typed, so nothing is lost
       else setError('The gig could not be saved.');
     } finally {

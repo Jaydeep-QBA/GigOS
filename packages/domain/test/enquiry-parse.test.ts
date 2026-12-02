@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { feeInText, parseEnquiry } from '../src/enquiry-parse';
+import { feeInText, parseEnquiry } from '../src/enquiry-parse.js';
 
 const today = '2027-01-10';
 

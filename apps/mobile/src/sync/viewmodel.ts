@@ -21,6 +21,7 @@ export function conflictLines(c: ConflictView): { before: string; theirs: string
 }
 
 export function opSummary(o: QueuedOp): string {
+  if (o.kind === 'GIG_CREATE') return `New gig: ${o.gig.title}, ${formatDateIN(o.gig.eventDate)}`;
   if (o.kind === 'ACK') return `Confirmed you saw the Day Sheet${o.title ? ` for ${o.title}` : ''}`;
   const keys = Object.keys(o.patch);
   return `${o.title ?? 'A gig'}: changed ${keys.length === 1 ? 'one detail' : `${keys.length} details`}`;

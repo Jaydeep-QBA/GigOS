@@ -2,6 +2,8 @@
  * The phone's queue of writes made while offline (US-00.07, 00.08). Every write gets an id here, on the phone, and keeps it
  * until the server has answered, so sending it twice is harmless: the server remembers what it did with each id.
  */
+import type { NewGigPayload } from '../calendar/gigs-api';
+
 export interface EditPatchInput {
   title?: string; venueName?: string; cityIata?: string; stateCode?: string; eventDate?: string;
   loadInAt?: string; soundcheckAt?: string; setStartAt?: string; setEndAt?: string; curfewAt?: string;
@@ -9,6 +11,7 @@ export interface EditPatchInput {
 }
 
 export type NewOp =
+  | { kind: 'GIG_CREATE'; gig: NewGigPayload }
   | { kind: 'GIG_EDIT'; gigId: string; baseVersion: number; patch: EditPatchInput; baseNotes?: { hospitalityNotes?: string | null; dressCode?: string | null }; resolution?: 'MINE' | 'THEIRS' }
   | { kind: 'ACK'; gigId: string };
 
@@ -26,6 +29,7 @@ export interface DrainOutcome { synced: number; conflicts: number; rejected: num
 /** What goes over the wire: the write and its id, without the phone's own bookkeeping. */
 export function toWire(o: QueuedOp): Record<string, unknown> {
   if (o.kind === 'ACK') return { kind: 'ACK', opId: o.opId, gigId: o.gigId };
+  if (o.kind === 'GIG_CREATE') return { kind: 'GIG_CREATE', opId: o.opId, gig: o.gig };
   return { kind: 'GIG_EDIT', opId: o.opId, gigId: o.gigId, baseVersion: o.baseVersion, patch: o.patch, ...(o.baseNotes ? { baseNotes: o.baseNotes } : {}), ...(o.resolution ? { resolution: o.resolution } : {}) };
 }
 
@@ -86,7 +90,7 @@ export class SyncQueue {
   async resolve(opId: string, choice: 'MINE' | 'THEIRS'): Promise<void> {
     const all = await this.store.load();
     const o = all.find((x) => x.opId === opId);
-    if (!o || o.kind !== 'GIG_EDIT' || o.state !== 'CONFLICT') return;
+    if (!o || o.kind !== 'GIG_EDIT' || o.state !== 'CONFLICT') return; // only an edit can clash: a new gig is either added or refused
     const redo: QueuedOp = { ...o, opId: this.newId(), baseVersion: o.currentVersion ?? o.baseVersion, resolution: choice, state: 'PENDING', conflicts: undefined, currentVersion: undefined, queuedAt: this.now().toISOString() };
     await this.store.save(all.map((x) => (x.opId === opId ? redo : x)));
   }
