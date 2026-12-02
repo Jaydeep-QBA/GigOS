@@ -221,6 +221,8 @@ export default function DaySheetScreen() {
           })()} />
           <Button title="Band payouts" onPress={() => router.push({ pathname: '/payouts', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary />
           {sheet.canManage ? <Button title="Commission rules" onPress={() => router.push({ pathname: '/commission', params: { workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
+          <Button title="Stage view: delays and countdown" onPress={() => router.push({ pathname: '/stage', params: { gigId: sheet.gig.id } })} secondary />
+          <Button title="Safe gig: emergency, location, private log" onPress={() => router.push({ pathname: '/safety', params: { gigId: sheet.gig.id, gigTitle: sheet.gig.title, venue: sheet.gig.venueName ?? '' } })} secondary />
           {sheet.canManage ? <Button title="Show advance (promoter link)" onPress={() => router.push({ pathname: '/advance', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
           {sheet.canManage ? <Button title="Agreement (contract)" onPress={() => router.push({ pathname: '/contract', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
           {sheet.canManage && sheet.gig.category === 'STUDIO_SESSION' ? <Button title="Session credits" onPress={() => router.push({ pathname: '/credits', params: { gigId: sheet.gig.id } })} secondary /> : null}

@@ -11,6 +11,7 @@
       "expo-router",
       "expo-secure-store",
       "expo-notifications",
+      ["expo-location", { "locationWhenInUsePermission": "StageLedger shares where you are with your trusted contact, only when you tap the button." }],
       [
         "expo-image-picker",
         {

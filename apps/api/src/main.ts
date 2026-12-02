@@ -12,6 +12,7 @@ import { AgencyService } from './agency/service.js';
 import { RiderService } from './advance/riders.js';
 import { AdvanceService } from './advance/service.js';
 import { ReviewInbox } from './advance/inbox.js';
+import { DriftService, SafetyService } from './showday/service.js';
 import { FinanceRepo } from './finance/repo.js';
 import { ClientRepo, TaxProfileRepo } from './invoicing/profile.js';
 import { InvoiceService } from './invoicing/service.js';
@@ -89,6 +90,7 @@ const app = buildServer({
   econ: { commission: new CommissionService(db), band: new BandService(db, (u, g) => financeRepo.pnl(u, g)), tokens },
   agency: { agency: new AgencyService(db, gigRepo), tokens },
   advance: { riders: new RiderService(db, evidenceStore), advance: new AdvanceService(db, evidenceStore, otp, gigRepo, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret'), inbox: new ReviewInbox(db, evidenceStore), tokens },
+  showDay: { drift: new DriftService(db, gigRepo), safety: new SafetyService(db, evidenceStore), tokens },
   privacy: { privacy, tokens, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
   invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_KEY_ID'] && process.env['RAZORPAY_KEY_SECRET'] ? { paymentLinks: new RazorpayLinks(process.env['RAZORPAY_KEY_ID'], process.env['RAZORPAY_KEY_SECRET']) } : {}), ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
 });

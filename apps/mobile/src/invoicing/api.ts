@@ -5,6 +5,7 @@ import type { TdsImportResult, TdsLedger } from './tds-types';
 export type * from './tds-types';
 import type { BandMember, BandRule, CommissionRule, CommissionRuleInput, GigCommission, GigPayouts, MyPayout, PayoutLine, SplitMode } from './econ-types';
 import type { Cashflow, ClientSpeed, LoadSpan, Snapshot } from './insights-types';
+import type { DelayKind, DriftState, EmergencyNumber, Incident, IncidentKind, SafetyContact } from '../showday/types';
 import type { Advance, GigRider, InboxItem, Rider, RiderVersion, VersionInput } from '../advance/types';
 import type { Act as AgencyAct, AgencyReport as AgencyReportData, Festival as AgencyFestival, FestivalView as AgencyFestivalView, HoldResult as AgencyHoldResult, Roster as AgencyRoster, RouteCheck as AgencyRouteCheck, SlotIn as AgencySlotIn, StopIn as AgencyStopIn, Tour as AgencyTour, TourSummary as AgencyTourSummary } from '../agency/types';
 import type { Contract, ContractClauses, ContractDoc } from './contracts-types';
@@ -443,6 +444,17 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     festivalSlip: (id: string, slotId: string, minutes: number) => call<AgencyFestivalView>('POST', `/festivals/${id}/slip`, { slotId, minutes }),
     agencyReport: (ws: string, from: string, to: string) => call<AgencyReportData>('GET', `/workspaces/${ws}/agency-report?from=${from}&to=${to}`),
     agencyReportCsv: (ws: string, from: string, to: string) => download(`/workspaces/${ws}/agency-report.csv?from=${from}&to=${to}`, 'agency-report.csv'),
+    drift: (gigId: string) => call<DriftState>('GET', `/gigs/${gigId}/drift`),
+    recordDelay: (gigId: string, p: { kind: DelayKind; minutes?: number; actualAt?: string; note?: string }) => call<DriftState>('POST', `/gigs/${gigId}/delays`, p),
+    applyDrift: (gigId: string, option: 'KEEP_LENGTH' | 'SHORTEN') => call<DriftState>('POST', `/gigs/${gigId}/drift/apply`, { option }),
+    emergency: () => call<{ numbers: EmergencyNumber[]; note: string }>('GET', '/safety/emergency'),
+    safetyContact: () => call<{ contact: SafetyContact | null }>('GET', '/me/safety-contact').then((r) => r.contact),
+    setSafetyContact: (name: string, phone: string) => call<{ contact: SafetyContact }>('PUT', '/me/safety-contact', { name, phone }).then((r) => r.contact),
+    clearSafetyContact: () => call<{ ok: boolean }>('DELETE', '/me/safety-contact'),
+    addIncident: (p: { kind: IncidentKind; gigId?: string | null; nonceB64: string; cipherB64: string; plainSha256: string; capturedAt?: string }) => call<{ incident: Incident }>('POST', '/me/incidents', p).then((r) => r.incident),
+    incidents: () => call<{ incidents: Incident[] }>('GET', '/me/incidents').then((r) => r.incidents),
+    incident: (id: string) => call<{ incident: Incident; cipherB64: string }>('GET', `/me/incidents/${id}`),
+    deleteIncident: (id: string) => call<{ ok: boolean }>('DELETE', `/me/incidents/${id}`),
     contracts: (gigId: string) => call<{ contracts: Contract[] }>('GET', `/gigs/${gigId}/contracts`).then((r) => r.contracts),
     createContract: (gigId: string, c: Partial<ContractClauses> = {}) => call<{ contract: Contract }>('POST', `/gigs/${gigId}/contracts`, c).then((r) => r.contract),
     updateContract: (id: string, c: Partial<ContractClauses>) => call<{ contract: Contract }>('PUT', `/contracts/${id}`, c).then((r) => r.contract),

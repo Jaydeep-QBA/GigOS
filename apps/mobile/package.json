@@ -12,13 +12,16 @@
     "build": "expo export --platform android --output-dir dist"
   },
   "dependencies": {
+    "@noble/ciphers": "^2.4.0",
     "@stageledger/domain": "workspace:*",
     "expo": "~54.0.38",
     "expo-constants": "^18.0.14",
+    "expo-crypto": "~15.0.9",
     "expo-document-picker": "~14.0.8",
     "expo-file-system": "~19.0.24",
     "expo-image-picker": "~17.0.11",
     "expo-linking": "^8.0.12",
+    "expo-location": "~19.0.8",
     "expo-notifications": "~0.32.17",
     "expo-router": "^6.0.24",
     "expo-secure-store": "~15.0.8",
