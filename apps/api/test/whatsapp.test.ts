@@ -79,7 +79,7 @@ describe('WhatsApp webhook (US-02.01, US-09.01)', () => {
     const body = payload('wamid.B');
     const res = await post(body);
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ received: 1, created: 1 });
+    expect(res.json()).toEqual({ received: 1, created: 1, statuses: 0 });
 
     const rec = repo.records[0]!;
     expect(rec.sha256Hex).toBe(sha256Hex(Buffer.from(body)));
@@ -102,7 +102,7 @@ describe('WhatsApp webhook (US-02.01, US-09.01)', () => {
     const body = payload('wamid.C');
     await post(body);
     const again = await post(body);
-    expect(again.json()).toEqual({ received: 1, created: 0 });
+    expect(again.json()).toEqual({ received: 1, created: 0, statuses: 0 });
     expect(repo.records).toHaveLength(1);
     expect(jobs).toHaveLength(1);
   });
@@ -120,7 +120,7 @@ describe('WhatsApp webhook (US-02.01, US-09.01)', () => {
   it('stores nothing for senders who have no account', async () => {
     const { post, store, jobs } = setup(false);
     const res = await post(payload('wamid.E'));
-    expect(res.json()).toEqual({ received: 1, created: 0 });
+    expect(res.json()).toEqual({ received: 1, created: 0, statuses: 0 });
     expect(store.objects.size).toBe(0);
     expect(jobs).toHaveLength(0);
   });
@@ -128,7 +128,7 @@ describe('WhatsApp webhook (US-02.01, US-09.01)', () => {
   it('ignores delivery-status callbacks without error', async () => {
     const { post } = setup();
     const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: 'W', changes: [{ value: { statuses: [{ id: 'x', status: 'delivered' }] } }] }] });
-    expect((await post(body)).json()).toEqual({ received: 0, created: 0 });
+    expect((await post(body)).json()).toEqual({ received: 0, created: 0, statuses: 1 });
   });
 
   it('does not enqueue when storage fails, so Meta retries and nothing runs unhashed', async () => {

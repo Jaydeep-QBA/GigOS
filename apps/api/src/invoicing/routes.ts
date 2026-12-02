@@ -9,6 +9,8 @@ import { MAX_RECEIPT_BYTES, sniffReceipt } from '../finance/repo.js';
 import { mapDbError, WsError } from '../workspaces/repo.js';
 import { ClientRepo, TaxProfileRepo } from './profile.js';
 import { BsaService } from './bsa.js';
+import { GatewayService } from './gateway.js';
+import { ManualReminderService } from './manual-reminder.js';
 import { NoticeService, type NoticeSenders } from './notice.js';
 import { OdrService } from './odr.js';
 import { ReminderRepo } from './reminders.js';
@@ -24,6 +26,8 @@ export interface InvoicingDeps {
   tokens: TokenService;
   /** Channels for the gentle s.43B(h) notice; without them the notice can be drafted but not sent. */
   notify?: NoticeSenders;
+  /** Payment-gateway webhook secret (Razorpay). Without it the webhook is not served. */
+  gateway?: { secret: string };
   now?: () => number;
 }
 
@@ -184,6 +188,34 @@ export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps):
       return reply.header('content-type', 'application/zip').header('content-disposition', `attachment; filename="${p.name}"`).header('x-pack-sha256', p.sha256).send(Buffer.from(p.bytes));
     }),
   );
+
+  // "Send reminder now": the fitting reminder goes out immediately, after the artist confirms the preview.
+  const manual = new ManualReminderService(d.db, d.notify ?? null, () => (d.now ? new Date(d.now()) : new Date()));
+  app.get('/invoices/:id/reminders/send-now', (req, reply) => guarded(req, reply, (u) => manual.state(u, param(req))));
+  app.post('/invoices/:id/reminders/send-now', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      z.object({ confirm: z.literal(true) }).parse(req.body);
+      return reply.code(201).send(await manual.send(u, param(req)));
+    }),
+  );
+
+  // Payment gateway: a captured payment marks the invoice paid. Signed by the gateway; no user token.
+  if (d.gateway) {
+    const gw = new GatewayService(d.db, d.store, d.invoices, d.gateway.secret);
+    app.post('/webhooks/payments/razorpay', async (req, reply) => {
+      const raw = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
+      const sig = req.headers['x-razorpay-signature'];
+      if (!gw.verify(raw, typeof sig === 'string' ? sig : undefined)) return reply.code(401).send({ error: 'invalid signature' });
+      const id = req.headers['x-razorpay-event-id'];
+      try {
+        return reply.code(200).send(await gw.handle(raw, typeof id === 'string' ? id : undefined));
+      } catch (e) {
+        if (e instanceof WsError) return reply.code(400).send({ error: e.code, message: e.message });
+        throw e; // a fault on our side: 5xx, so the gateway retries
+      }
+    });
+    app.get('/workspaces/:id/gateway-events', (req, reply) => guarded(req, reply, async (u) => ({ events: await gw.unresolved(u, param(req)) })));
+  }
 
   // Gentle s.43B(h) notice (US-08.09): drafted for editing, sent only with confirm:true, logged and hashed.
   const dateNow = () => (d.now ? new Date(d.now()) : new Date());

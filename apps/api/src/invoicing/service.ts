@@ -92,6 +92,14 @@ export interface InvoiceOut {
   reason: string | null;
 }
 
+export interface PaymentInput {
+  creditPaise: number;
+  tdsPaise?: number;
+  receivedOn: string;
+  utr?: string;
+  method?: 'UPI' | 'NEFT' | 'RTGS' | 'CASH' | 'CHEQUE' | 'OTHER';
+}
+
 export interface PaymentOut {
   status: 'PARTIALLY_PAID' | 'PAID';
   settledPaise: number;
@@ -391,9 +399,21 @@ export class InvoiceService {
   // Payments (US-07.10) and the TDS check (US-08.02)
   // ---------------------------------------------------------------------------------------------------------
 
-  recordPayment(userId: string, invoiceId: string, p: { creditPaise: number; tdsPaise?: number; receivedOn: string; utr?: string; method?: 'UPI' | 'NEFT' | 'RTGS' | 'CASH' | 'CHEQUE' | 'OTHER' }): Promise<PaymentOut> {
+  recordPayment(userId: string, invoiceId: string, p: PaymentInput): Promise<PaymentOut> {
     return this.db
-      .asUser(userId, async (tx) => {
+      .asUser(userId, (tx) => this.applyPayment(tx, invoiceId, p, userId))
+      .catch((e) => {
+        if (/payments_utr_once|duplicate/i.test((e as Error).message ?? '')) throw new WsError('DUPLICATE', 'That UTR has already been recorded');
+        return mapDbError(e);
+      });
+  }
+
+  /**
+   * Record a payment inside the caller's transaction. `userId` is null for a payment confirmed by the gateway webhook, which
+   * runs as the system role; people are always checked to be managers of the workspace.
+   */
+  async applyPayment(tx: Db, invoiceId: string, p: PaymentInput, userId: string | null, source: 'MANUAL' | 'GATEWAY' = 'MANUAL'): Promise<PaymentOut> {
+    {
         const i = await tx.query<{ workspace_id: string; type: string; status: string; gross: string; net: string; tds: string; tax: string; fee: string; settled: string; credited: string; rate: string | null; ok: boolean }>(
           `SELECT i.workspace_id, i.invoice_type AS type, i.status, i.gross_total_paise::text AS gross, i.net_receivable_paise::text AS net, i.expected_tds_paise::text AS tds,
                   (i.cgst_paise + i.sgst_paise + i.igst_paise)::text AS tax, i.fee_base_paise::text AS fee, i.amount_settled_paise::text AS settled,
@@ -404,7 +424,7 @@ export class InvoiceService {
         );
         const inv = i.rows[0];
         if (!inv) throw new WsError('NOT_FOUND');
-        if (!inv.ok) throw new WsError('FORBIDDEN');
+        if (userId && !inv.ok) throw new WsError('FORBIDDEN');
         if (inv.type === 'CREDIT_NOTE' || inv.type === 'DEBIT_NOTE') throw new WsError('INVALID', 'Payments are recorded against invoices, not credit notes');
         if (inv.status === 'CANCELLED' || inv.status === 'PAID') throw new WsError('INVALID', inv.status === 'PAID' ? 'This invoice is already paid in full' : 'This invoice is cancelled');
 
@@ -434,17 +454,13 @@ export class InvoiceService {
           tdsCheck = { status: chk.status, message: chk.message, differencePaise: chk.difference };
         }
         await tx.query(
-          `INSERT INTO payments (invoice_id, workspace_id, credit_paise, tds_paise, received_on, utr, method, tds_check, recorded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-          [invoiceId, inv.workspace_id, p.creditPaise, tds, p.receivedOn, p.utr ?? null, p.method ?? 'UPI', tdsCheck?.status ?? null, userId],
+          `INSERT INTO payments (invoice_id, workspace_id, credit_paise, tds_paise, received_on, utr, method, tds_check, recorded_by, source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [invoiceId, inv.workspace_id, p.creditPaise, tds, p.receivedOn, p.utr ?? null, p.method ?? 'UPI', tdsCheck?.status ?? null, userId, source],
         );
         await tx.query(`UPDATE invoices SET status = $2, amount_settled_paise = $3 WHERE invoice_id = $1`, [invoiceId, status, settled]);
         if (tds > 0) await tx.query(`UPDATE tds_ledger SET tds_deducted_paise = tds_deducted_paise + $2 WHERE invoice_id = $1`, [invoiceId, tds]);
         return { status, settledPaise: settled, outstandingPaise: Math.max(0, due - settled), tdsPaise: tds, tdsCheck };
-      })
-      .catch((e) => {
-        if (/payments_utr_once|duplicate/i.test((e as Error).message ?? '')) throw new WsError('DUPLICATE', 'That UTR has already been recorded');
-        return mapDbError(e);
-      });
+    }
   }
 
   // ---------------------------------------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import { ClientRepo, TaxProfileRepo } from './invoicing/profile.js';
 import { InvoiceService } from './invoicing/service.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
+import { ReceiptRepo } from './notify/receipts.js';
 import { ReminderWorker } from './notify/reminders.js';
 import { consoleEmail, consolePush, consoleSms, consoleWhatsApp } from './notify/senders.js';
 import { WorkspaceRepo } from './workspaces/repo.js';
@@ -37,7 +38,9 @@ const evidenceStore = new FileEvidenceStore(process.env['EVIDENCE_DIR'] ?? '.evi
 const box = new SecretBox(process.env['FIELD_ENCRYPTION_KEY'] ?? '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', process.env['FIELD_HASH_KEY'] ?? '0f1e2d3c4b5a69788796a5b4c3d2e1f0');
 const profiles = new TaxProfileRepo(db, box);
 
+const receipts = new ReceiptRepo(db);
 const app = buildServer({
+  onStatuses: (s) => receipts.apply(s),
   store: evidenceStore,
   repo: new MemoryEvidenceRepo(),
   whatsapp: { appSecret: process.env['WHATSAPP_APP_SECRET'] ?? 'dev-secret', verifyToken: process.env['WHATSAPP_VERIFY_TOKEN'] ?? 'dev-verify-token' },
@@ -60,7 +63,7 @@ const app = buildServer({
   devices: { db, tokens },
   workspaces: { workspaces: new WorkspaceRepo(db), lineup: new LineupRepo(db), tokens },
   finance: { finance: new FinanceRepo(db, evidenceStore), tokens },
-  invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp } },
+  invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
 });
 
 // Delivery worker: in dev it prints alerts instead of sending them. Production runs it as its own process with real senders.

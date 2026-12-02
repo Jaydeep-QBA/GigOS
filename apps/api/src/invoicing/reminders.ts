@@ -2,13 +2,17 @@ import { REMINDER_STEPS, STEP_WORDS, type ReminderStep } from '@stageledger/doma
 import type { Db } from '../auth/users.js';
 import { mapDbError, WsError } from '../workspaces/repo.js';
 
+export type Delivery = { status: 'SENT' | 'DELIVERED' | 'READ' | 'FAILED'; deliveredAt: string | null; readAt: string | null; failure: string | null };
+
 export interface ReminderTimelineItem {
-  step: ReminderStep;
+  step: ReminderStep | 'MANUAL';
   label: string;
   scheduledFor: string;
   status: 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED' | 'CANCELLED';
   channel: 'WHATSAPP' | 'EMAIL' | null;
   sentAt: string | null;
+  /** WhatsApp only: what the phone company has told us since (delivered, read, not delivered). */
+  delivery: Delivery | null;
   /** Why it did not go out, in words. */
   note: string | null;
 }
@@ -45,20 +49,24 @@ export class ReminderRepo {
       );
       const inv = i.rows[0];
       if (!inv) throw new WsError('NOT_FOUND');
-      const r = await tx.query<{ step: ReminderStep; scheduled_for: string; status: ReminderTimelineItem['status']; channel: ReminderTimelineItem['channel']; sent_at: string | null; skip_reason: string | null; error: string | null }>(
-        `SELECT step, to_char(scheduled_for, 'YYYY-MM-DD') AS scheduled_for, status, channel, sent_at::text AS sent_at, skip_reason, error FROM payment_reminders WHERE invoice_id = $1 ORDER BY scheduled_for`,
+      const r = await tx.query<{ step: ReminderStep | 'MANUAL'; scheduled_for: string; status: ReminderTimelineItem['status']; channel: ReminderTimelineItem['channel']; sent_at: string | null; skip_reason: string | null; error: string | null; d_status: Delivery['status'] | null; d_at: string | null; r_at: string | null; d_fail: string | null }>(
+        `SELECT p.step, to_char(p.scheduled_for, 'YYYY-MM-DD') AS scheduled_for, p.status, p.channel, p.sent_at::text AS sent_at, p.skip_reason, p.error,
+                w.status AS d_status, w.delivered_at::text AS d_at, w.read_at::text AS r_at, w.failure AS d_fail
+         FROM payment_reminders p LEFT JOIN wa_messages w ON w.kind = 'REMINDER' AND w.ref_id = p.reminder_id WHERE p.invoice_id = $1 ORDER BY p.scheduled_for`,
         [invoiceId],
       );
-      const order = REMINDER_STEPS.map((s) => s.step);
+      const order: string[] = REMINDER_STEPS.map((s) => s.step);
+      const when = (x: { step: string; scheduled_for: string; sent_at: string | null }) => (x.step === 'MANUAL' ? x.sent_at ?? x.scheduled_for : x.scheduled_for);
       return {
         enabled: inv.enabled !== false,
         clientPaused: inv.paused,
         consented: inv.consented,
         reachable: !!(inv.phone || inv.email),
         timeline: r.rows
-          .sort((a, b) => order.indexOf(a.step) - order.indexOf(b.step))
+          .sort((a, b) => (a.step === 'MANUAL' || b.step === 'MANUAL' ? (when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0) : order.indexOf(a.step) - order.indexOf(b.step)))
           .map((x) => ({
-            step: x.step, label: STEP_WORDS[x.step], scheduledFor: x.scheduled_for, status: x.status, channel: x.channel, sentAt: x.sent_at,
+            step: x.step, label: x.step === 'MANUAL' ? 'Sent by you' : STEP_WORDS[x.step], scheduledFor: x.scheduled_for, status: x.status, channel: x.channel, sentAt: x.sent_at,
+            delivery: x.d_status ? { status: x.d_status, deliveredAt: x.d_at ? new Date(x.d_at).toISOString() : null, readAt: x.r_at ? new Date(x.r_at).toISOString() : null, failure: x.d_fail } : null,
             note: x.status === 'FAILED' ? `Could not be delivered${x.error ? `: ${x.error}` : ''}` : x.skip_reason ? (NOTES[x.skip_reason] ?? null) : null,
           })),
       };

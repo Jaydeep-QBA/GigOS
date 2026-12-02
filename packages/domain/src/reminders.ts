@@ -97,3 +97,12 @@ export const STEP_WORDS: Record<ReminderStep, string> = {
   OVERDUE_7: '7 days overdue',
   OVERDUE_30: '30 days overdue',
 };
+
+/** "Send reminder now" has no schedule, so pick the wording that fits today: upcoming, due today, or overdue. */
+export function manualReminderStep(dueDate: string, today: string): ReminderStep {
+  if (today < dueDate) return 'DUE_MINUS_2';
+  return today === dueDate ? 'DUE' : 'OVERDUE_7';
+}
+
+/** One manual reminder per invoice in this many hours, so a double tap or a nervous afternoon does not nag the client. */
+export const MANUAL_REMINDER_COOLDOWN_HOURS = 24;

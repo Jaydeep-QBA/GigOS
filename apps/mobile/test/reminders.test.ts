@@ -5,10 +5,10 @@ import { reminderView } from '../src/invoicing/viewmodel';
 const state = (over: Partial<ReminderState> = {}): ReminderState => ({
   enabled: true, clientPaused: false, consented: true, reachable: true,
   timeline: [
-    { step: 'DUE_MINUS_2', label: '2 days before the due date', scheduledFor: '2027-01-12', status: 'SENT', channel: 'WHATSAPP', sentAt: '2027-01-12T05:00:00Z', note: null },
-    { step: 'DUE', label: 'On the due date', scheduledFor: '2027-01-14', status: 'PENDING', channel: null, sentAt: null, note: null },
-    { step: 'OVERDUE_7', label: '7 days overdue', scheduledFor: '2027-01-21', status: 'FAILED', channel: 'EMAIL', sentAt: null, note: 'Could not be delivered: mailbox full' },
-    { step: 'OVERDUE_30', label: '30 days overdue', scheduledFor: '2027-02-13', status: 'CANCELLED', channel: null, sentAt: null, note: 'Not sent — the invoice was paid' },
+    { step: 'DUE_MINUS_2', label: '2 days before the due date', scheduledFor: '2027-01-12', status: 'SENT', channel: 'WHATSAPP', sentAt: '2027-01-12T05:00:00Z', delivery: null, note: null },
+    { step: 'DUE', label: 'On the due date', scheduledFor: '2027-01-14', status: 'PENDING', channel: null, sentAt: null, delivery: null, note: null },
+    { step: 'OVERDUE_7', label: '7 days overdue', scheduledFor: '2027-01-21', status: 'FAILED', channel: 'EMAIL', sentAt: null, delivery: null, note: 'Could not be delivered: mailbox full' },
+    { step: 'OVERDUE_30', label: '30 days overdue', scheduledFor: '2027-02-13', status: 'CANCELLED', channel: null, sentAt: null, delivery: null, note: 'Not sent — the invoice was paid' },
   ],
   ...over,
 });
@@ -18,10 +18,10 @@ describe('reminder timeline wording (US-07.13 AC-4)', () => {
     const v = reminderView(state(), true);
     expect(v.banner).toBeNull();
     expect(v.rows).toEqual([
-      { label: '2 days before the due date', when: '12 Jan 2027', status: 'Sent by WhatsApp', tone: 'ok', note: null },
-      { label: 'On the due date', when: '14 Jan 2027', status: 'Scheduled', tone: 'muted', note: null },
-      { label: '7 days overdue', when: '21 Jan 2027', status: 'Not delivered', tone: 'danger', note: 'Could not be delivered: mailbox full' },
-      { label: '30 days overdue', when: '13 Feb 2027', status: 'Cancelled', tone: 'warn', note: 'Not sent — the invoice was paid' },
+      { label: '2 days before the due date', when: '12 Jan 2027', status: 'Sent by WhatsApp', tone: 'ok', note: null, delivery: null },
+      { label: 'On the due date', when: '14 Jan 2027', status: 'Scheduled', tone: 'muted', note: null, delivery: null },
+      { label: '7 days overdue', when: '21 Jan 2027', status: 'Not delivered', tone: 'danger', note: 'Could not be delivered: mailbox full', delivery: null },
+      { label: '30 days overdue', when: '13 Feb 2027', status: 'Cancelled', tone: 'warn', note: 'Not sent — the invoice was paid', delivery: null },
     ]);
     expect(v.invoiceSwitch).toBe('Pause reminders for this invoice');
   });

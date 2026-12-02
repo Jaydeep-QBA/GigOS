@@ -1,5 +1,6 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState } from './api';
+import type { Delivery } from './notice-types';
 
 export interface OdrView {
   blocked: { reason: string; needsCertificate: boolean } | null;
@@ -140,11 +141,39 @@ export function thresholdBanner(t: TaxStatus): { text: string; tone: 'warn' | 'd
 export interface ReminderView {
   /** Why reminders are not going out right now, if so; null when all is well. */
   banner: { text: string; tone: 'warn' | 'info'; action?: 'ALLOW_MESSAGES' | 'ADD_CONTACT' } | null;
-  rows: { label: string; when: string; status: string; tone: 'ok' | 'warn' | 'danger' | 'muted'; note: string | null }[];
+  rows: { label: string; when: string; status: string; tone: 'ok' | 'warn' | 'danger' | 'muted'; note: string | null; delivery: string | null }[];
   invoiceSwitch: string;
 }
 
 const CHANNEL_WORDS = { WHATSAPP: 'WhatsApp', EMAIL: 'email' } as const;
+
+/** What the phone company told us, in plain words; null when there is nothing to add. */
+export function deliveryWords(d: Delivery | null): string | null {
+  if (!d) return null;
+  if (d.status === 'READ') return 'Read';
+  if (d.status === 'DELIVERED') return 'Delivered';
+  if (d.status === 'FAILED') return 'Not delivered to their phone';
+  return 'Waiting for delivery';
+}
+
+export interface SendNowView {
+  canSend: boolean;
+  /** Why not, or null. */
+  reason: string | null;
+  title: string;
+  /** The confirmation shown before anything goes out. */
+  confirm: { heading: string; text: string; button: string } | null;
+}
+
+export function sendNowView(s: SendNowState): SendNowView {
+  const p = s.preview;
+  return {
+    canSend: s.available && !!p,
+    reason: s.available ? null : s.reason,
+    title: 'Send reminder now',
+    confirm: s.available && p ? { heading: `This goes to ${p.to} by ${CHANNEL_WORDS[p.channel]}`, text: p.text, button: 'Send now' } : null,
+  };
+}
 
 export function reminderView(r: ReminderState, invoiceLive: boolean): ReminderView {
   let banner: ReminderView['banner'] = null;
@@ -159,10 +188,11 @@ export function reminderView(r: ReminderState, invoiceLive: boolean): ReminderVi
       const sent = t.status === 'SENT';
       return {
         label: t.label,
-        when: formatDateIN(t.scheduledFor),
+        when: formatDateIN(t.step === 'MANUAL' && t.sentAt ? t.sentAt.slice(0, 10) : t.scheduledFor),
         status: sent ? `Sent by ${t.channel ? CHANNEL_WORDS[t.channel] : 'message'}` : t.status === 'PENDING' ? 'Scheduled' : t.status === 'FAILED' ? 'Not delivered' : t.status === 'CANCELLED' ? 'Cancelled' : 'Skipped',
         tone: sent ? 'ok' : t.status === 'FAILED' ? 'danger' : t.status === 'PENDING' ? 'muted' : 'warn',
         note: t.note,
+        delivery: deliveryWords(t.delivery),
       };
     }),
     invoiceSwitch: r.enabled ? 'Pause reminders for this invoice' : 'Resume reminders for this invoice',
@@ -282,7 +312,7 @@ export function noticeView(n: NoticeState): NoticeView {
     wait: n.nextAllowedOn ? `You sent one recently. The next can go on ${formatDateIN(n.nextAllowedOn)}.` : null,
     history: n.history.map((h) => ({
       id: h.id,
-      line: `${formatDateIN(h.at.slice(0, 10))} · ${h.channel === 'EMAIL' ? 'Email' : 'WhatsApp'} to ${h.recipient} · ${h.status === 'SENT' ? 'Sent' : 'Not delivered'} · fingerprint ${h.sha256.slice(0, 8)}…`,
+      line: `${formatDateIN(h.at.slice(0, 10))} · ${h.channel === 'EMAIL' ? 'Email' : 'WhatsApp'} to ${h.recipient} · ${h.status === 'SENT' ? deliveryWords(h.delivery) ?? 'Sent' : 'Not delivered'} · fingerprint ${h.sha256.slice(0, 8)}…`,
       tone: h.status === 'SENT' ? 'ok' : 'danger',
     })),
   };

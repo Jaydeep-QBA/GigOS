@@ -1,0 +1,327 @@
+import { createHmac } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+import { gstinCheckDigit } from '@stageledger/domain';
+import { loadMigrations } from '@stageledger/db';
+import { unzipSync, strFromU8 } from 'fflate';
+import { describe, expect, it } from 'vitest';
+import { MemoryEvidenceRepo, MemoryEvidenceStore } from '../src/evidence.js';
+import { adaptPglite } from '../src/dev-db.js';
+import { SecretBox } from '../src/crypto/secretbox.js';
+import { FinanceRepo } from '../src/finance/repo.js';
+import { DaySheetRepo } from '../src/gigs/daysheet.js';
+import { GigRepo } from '../src/gigs/repo.js';
+import { ClientRepo, TaxProfileRepo } from '../src/invoicing/profile.js';
+import { InvoiceService } from '../src/invoicing/service.js';
+import { ReceiptRepo } from '../src/notify/receipts.js';
+import { ReminderWorker } from '../src/notify/reminders.js';
+import type { EmailAttachment, EmailSender, SendResult, WhatsAppSender } from '../src/notify/senders.js';
+import { MemoryRefreshStore, TokenService } from '../src/auth/tokens.js';
+import { buildServer } from '../src/server.js';
+
+const NOW = Date.parse('2026-12-01T05:00:00Z');
+const U = { meera: '00000000-0000-4000-8000-0000000000a2', rohan: '00000000-0000-4000-8000-0000000000a3', ca: '00000000-0000-4000-8000-0000000000a5' };
+const WB = '00000000-0000-4000-8000-0000000000b2';
+const APP_SECRET = 'meta-secret';
+const GW_SECRET = 'gateway-secret';
+const g = (state: string, pan: string) => { const f = `${state}${pan}1Z`; return f + gstinCheckDigit(f); };
+const CERT = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from('Udyam certificate '.repeat(10))]);
+const profile = { legalName: 'The Kaveri Collective LLP', address: 'Indiranagar, Bengaluru', stateCode: '29', gstStatus: 'REGULAR', gstin: g('29', 'AABCM4120F'), pan: 'AABCM4120F', udyamNumber: 'UDYAM-KR-03-0148920', udyamRegDate: '2025-06-01' };
+const day = (d: string) => Date.parse(`${d}T05:00:00Z`);
+
+class Whats implements WhatsAppSender {
+  sent: { to: string; template: string; params: string[]; id: string }[] = [];
+  next: SendResult[] = [];
+  n = 0;
+  async sendTemplate(to: string, template: string, params: string[]) {
+    const r = this.next.shift();
+    if (r && !r.ok) return r;
+    const id = `wamid.${++this.n}`;
+    this.sent.push({ to, template, params, id });
+    return { ok: true as const, id };
+  }
+}
+class Mail implements EmailSender {
+  sent: { to: string; subject: string; body: string; attachments: EmailAttachment[] }[] = [];
+  next: SendResult[] = [];
+  async send(to: string, subject: string, body: string, attachments: EmailAttachment[] = []) {
+    const r = this.next.shift();
+    if (r && !r.ok) return r;
+    this.sent.push({ to, subject, body, attachments });
+    return { ok: true as const, id: 'm' };
+  }
+}
+
+async function setup(opts: { consent?: boolean; gateway?: boolean } = {}) {
+  const pg = new PGlite();
+  for (const m of loadMigrations()) await pg.exec(m.sql);
+  await pg.exec(`
+    INSERT INTO users (user_id, phone_e164, stage_name, dob) VALUES ('${U.meera}', '+919820000002', 'Meera', '1990-01-01'), ('${U.rohan}', '+919820000003', 'Rohan', '1990-01-01'), ('${U.ca}', '+919820000005', 'CA', '1980-01-01');
+    INSERT INTO workspaces (workspace_id, type, name, owner_user_id) VALUES ('${WB}', 'BAND', 'The Kaveri Collective', '${U.meera}');
+    INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('${WB}', '${U.meera}', 'ROLE_ADMIN'), ('${WB}', '${U.rohan}', 'ROLE_CREW'), ('${WB}', '${U.ca}', 'ROLE_CA_READONLY');
+    ${opts.consent === false ? '' : `INSERT INTO dpdp_consent_logs (user_id, purpose_code, notice_version, notice_language, action) VALUES ('${U.meera}', 'CLIENT_PAYMENT_REMINDERS', 'v1', 'en', 'GRANTED');`}
+  `);
+  const db = adaptPglite(pg);
+  const store = new MemoryEvidenceStore();
+  const clock = { t: NOW };
+  const wa = new Whats();
+  const mail = new Mail();
+  const profiles = new TaxProfileRepo(db, new SecretBox('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', 'a1b2c3d4e5f60718293a4b5c6d7e8f90'));
+  const tokens = new TokenService(new MemoryRefreshStore(), { secret: 'a-very-long-signing-secret-for-tests-0123456789' });
+  const receipts = new ReceiptRepo(db);
+  const app = buildServer({
+    store, repo: new MemoryEvidenceRepo(), whatsapp: { appSecret: APP_SECRET, verifyToken: 'v' }, resolveWorkspace: async () => null, enqueue: async () => {},
+    onStatuses: (s) => receipts.apply(s),
+    gigs: { gigs: new GigRepo(db), daySheets: new DaySheetRepo(db), tokens, now: () => NOW },
+    finance: { finance: new FinanceRepo(db, store), tokens, now: () => NOW },
+    invoicing: { db, store, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, store, profiles, () => new Date(clock.t)), tokens, now: () => clock.t, notify: { email: mail, whatsapp: wa }, ...(opts.gateway === false ? {} : { gateway: { secret: GW_SECRET } }) },
+  });
+  const call = async (as: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown, headers: Record<string, string> = {}) => {
+    const token = (await tokens.issue(U[as as keyof typeof U], clock.t)).accessToken;
+    return app.inject({ method, url, payload: payload as never, headers: { authorization: `Bearer ${token}`, ...headers } });
+  };
+  const metaHook = (body: unknown, secret = APP_SECRET) => {
+    const raw = JSON.stringify(body);
+    return app.inject({ method: 'POST', url: '/webhooks/whatsapp', payload: raw, headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}` } });
+  };
+  const gwHook = (body: unknown, opts2: { secret?: string; eventId?: string } = {}) => {
+    const raw = JSON.stringify(body);
+    return app.inject({ method: 'POST', url: '/webhooks/payments/razorpay', payload: raw, headers: { 'content-type': 'application/json', 'x-razorpay-signature': createHmac('sha256', opts2.secret ?? GW_SECRET).update(raw).digest('hex'), ...(opts2.eventId ? { 'x-razorpay-event-id': opts2.eventId } : {}) } });
+  };
+  const worker = new ReminderWorker(db, wa, mail, { baseDelayMs: 60_000 });
+  return { pg, call, clock, store, wa, mail, worker, metaHook, gwHook };
+}
+type T = Awaited<ReturnType<typeof setup>>;
+
+/** ₹1,47,500 invoice of 30 Nov 2026 (due 14 Jan 2027) to a client reachable on WhatsApp and email. */
+async function invoiced(t: T, client: Record<string, unknown> = { phone: '98200 01234', email: 'accounts@percept.example' }) {
+  await t.call('meera', 'PUT', `/workspaces/${WB}/tax-profile`, profile);
+  const c = (await t.call('meera', 'POST', `/workspaces/${WB}/clients`, { entityName: 'Percept Live', address: 'Lower Parel, Mumbai', gstin: g('27', 'AAACB8921K'), ...client })).json().client.id as string;
+  const gig = (await t.call('meera', 'POST', '/gigs', { workspaceId: WB, title: 'Pune Arena Afterparty', eventDate: '2026-12-14', stateCode: '27', status: 'CONFIRMED', grossFeePaise: 12_500_000 })).json().gig.id as string;
+  await t.call('meera', 'PUT', `/gigs/${gig}/client`, { clientId: c });
+  return (await t.call('meera', 'POST', `/gigs/${gig}/invoices`, { kind: 'FULL', invoiceDate: '2026-11-30', agreedCreditDays: 45, expenseIds: [] })).json().invoice as { id: string; number: string };
+}
+const status = (id: string, s: string, ts: number, errors?: unknown[]) => ({ object: 'whatsapp_business_account', entry: [{ id: 'e', changes: [{ value: { metadata: { phone_number_id: 'p' }, statuses: [{ id, status: s, timestamp: String(ts), recipient_id: '919820001234', ...(errors ? { errors } : {}) }] } }] }] });
+const timeline = async (t: T, id: string) => (await t.call('meera', 'GET', `/invoices/${id}/reminders`)).json().timeline as { step: string; label: string; status: string; channel: string | null; delivery: { status: string; deliveredAt: string | null; readAt: string | null; failure: string | null } | null }[];
+const ts = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+describe('WhatsApp delivery receipts', () => {
+  it('shows sent, then delivered, then read on the reminder, and never steps backwards', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.worker.runOnce(new Date(day('2026-12-01')));
+    await t.worker.runOnce(new Date(day('2027-01-12')));
+    const id = t.wa.sent[0]!.id;
+    expect((await timeline(t, inv.id))[0]).toMatchObject({ step: 'DUE_MINUS_2', status: 'SENT', channel: 'WHATSAPP', delivery: { status: 'SENT', deliveredAt: null, readAt: null } });
+
+    expect((await t.metaHook(status(id, 'delivered', ts('2027-01-12T05:01:00Z')))).statusCode).toBe(200);
+    expect((await timeline(t, inv.id))[0]!.delivery).toMatchObject({ status: 'DELIVERED', deliveredAt: '2027-01-12T05:01:00.000Z', readAt: null });
+    await t.metaHook(status(id, 'read', ts('2027-01-12T09:00:00Z')));
+    expect((await timeline(t, inv.id))[0]!.delivery).toMatchObject({ status: 'READ', deliveredAt: '2027-01-12T05:01:00.000Z', readAt: '2027-01-12T09:00:00.000Z' });
+    // Callbacks arrive late and twice: a late "delivered" or "sent", or a "failed", must not undo a read.
+    await t.metaHook(status(id, 'delivered', ts('2027-01-12T05:02:00Z')));
+    await t.metaHook(status(id, 'sent', ts('2027-01-12T05:00:30Z')));
+    await t.metaHook(status(id, 'failed', ts('2027-01-12T09:30:00Z'), [{ code: 131026, title: 'Message undeliverable' }]));
+    expect((await timeline(t, inv.id))[0]!.delivery).toMatchObject({ status: 'READ', deliveredAt: '2027-01-12T05:01:00.000Z', failure: null });
+  });
+  it('a read that arrives before the delivered callback still records the delivery', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.worker.runOnce(new Date(day('2026-12-01')));
+    await t.worker.runOnce(new Date(day('2027-01-12')));
+    await t.metaHook(status(t.wa.sent[0]!.id, 'read', ts('2027-01-12T09:00:00Z')));
+    expect((await timeline(t, inv.id))[0]!.delivery).toMatchObject({ status: 'READ', deliveredAt: '2027-01-12T09:00:00.000Z', readAt: '2027-01-12T09:00:00.000Z' });
+  });
+  it('records why a message was not delivered', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.worker.runOnce(new Date(day('2026-12-01')));
+    await t.worker.runOnce(new Date(day('2027-01-12')));
+    await t.metaHook(status(t.wa.sent[0]!.id, 'failed', ts('2027-01-12T05:01:00Z'), [{ code: 131026, title: 'Message undeliverable' }]));
+    expect((await timeline(t, inv.id))[0]!.delivery).toMatchObject({ status: 'FAILED', failure: '131026 Message undeliverable' });
+  });
+  it('rejects a callback that is not signed by Meta, and ignores messages it never sent', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.worker.runOnce(new Date(day('2026-12-01')));
+    await t.worker.runOnce(new Date(day('2027-01-12')));
+    expect((await t.metaHook(status(t.wa.sent[0]!.id, 'read', 1), 'wrong-secret')).statusCode).toBe(401);
+    expect((await t.metaHook(status('wamid.someone-else', 'read', 1))).statusCode).toBe(200);
+    expect((await timeline(t, inv.id))[0]!.delivery).toMatchObject({ status: 'SENT' });
+    expect((await t.pg.query(`SELECT 1 FROM wa_messages`)).rows).toHaveLength(1);
+  });
+  it('email reminders have no receipt, and the notice and the MSME pack carry the WhatsApp ones', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    t.clock.t = day('2027-02-20');
+    expect((await t.call('meera', 'POST', `/invoices/${inv.id}/notice`, { channel: 'WHATSAPP', confirm: true })).statusCode).toBe(201);
+    const id = t.wa.sent[0]!.id;
+    await t.metaHook(status(id, 'delivered', ts('2027-02-20T05:05:00Z')));
+    await t.metaHook(status(id, 'read', ts('2027-02-20T07:00:00Z')));
+    const h = (await t.call('meera', 'GET', `/invoices/${inv.id}/notice`)).json().history[0];
+    expect(h.delivery).toMatchObject({ status: 'READ', readAt: '2027-02-20T07:00:00.000Z' });
+    await t.call('meera', 'PUT', `/workspaces/${WB}/udyam-certificate`, CERT, { 'content-type': 'application/pdf' });
+    const zip = await t.call('meera', 'POST', `/invoices/${inv.id}/odr`, {});
+    const proof = strFromU8(unzipSync(new Uint8Array(zip.rawPayload))['03_Delivery_Proof.csv']!);
+    expect(proof).toContain('Delivery receipt from WhatsApp: read by the recipient');
+  });
+});
+
+describe('send reminder now', () => {
+  it('shows what would go out, sends it, logs it on the timeline and tracks its receipts', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    t.clock.t = day('2027-01-14');
+    const pre = (await t.call('meera', 'GET', `/invoices/${inv.id}/reminders/send-now`)).json();
+    expect(pre).toMatchObject({ available: true, reason: null, preview: { channel: 'WHATSAPP', to: '+919820001234' } });
+    expect(pre.preview.text).toContain('is due today');
+    expect((await t.call('meera', 'POST', `/invoices/${inv.id}/reminders/send-now`, {})).statusCode).toBe(400); // no confirmation, nothing sent
+    expect(t.wa.sent).toEqual([]);
+    const r = await t.call('meera', 'POST', `/invoices/${inv.id}/reminders/send-now`, { confirm: true });
+    expect(r.statusCode).toBe(201);
+    expect(r.json()).toEqual({ channel: 'WHATSAPP' });
+    expect(t.wa.sent).toEqual([{ to: '+919820001234', template: 'payment_due_v1', params: ['Percept Live', 'INV-2026-27/001', '₹1,47,500', '14 Jan 2027', 'The Kaveri Collective LLP'], id: 'wamid.1' }]);
+    const tl = await timeline(t, inv.id);
+    expect(tl).toHaveLength(1);
+    expect(tl[0]).toMatchObject({ step: 'MANUAL', label: 'Sent by you', status: 'SENT', channel: 'WHATSAPP', delivery: { status: 'SENT' } });
+    await t.metaHook(status('wamid.1', 'delivered', ts('2027-01-14T05:01:00Z')));
+    expect((await timeline(t, inv.id))[0]!.delivery!.status).toBe('DELIVERED');
+  });
+  it('uses overdue wording once the invoice is late, and does not disturb the automatic schedule', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    t.clock.t = day('2027-01-25');
+    await t.call('meera', 'POST', `/invoices/${inv.id}/reminders/send-now`, { confirm: true });
+    expect(t.wa.sent[0]).toMatchObject({ template: 'payment_overdue_msme_v1' });
+    expect(t.wa.sent[0]!.params[3]).toBe('11');
+    expect((await t.worker.runOnce(new Date(day('2026-12-01')))).planned).toBe(1); // the four planned reminders still get planned
+    expect((await t.pg.query(`SELECT step FROM payment_reminders ORDER BY step`)).rows.map((r: any) => r.step)).toEqual(['DUE', 'DUE_MINUS_2', 'MANUAL', 'OVERDUE_30', 'OVERDUE_7']);
+  });
+  it('allows one a day: a second is refused until 24 hours have passed', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    t.clock.t = day('2027-01-25');
+    await t.call('meera', 'POST', `/invoices/${inv.id}/reminders/send-now`, { confirm: true });
+    const again = await t.call('meera', 'POST', `/invoices/${inv.id}/reminders/send-now`, { confirm: true });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().message).toMatch(/You sent a reminder just now/);
+    expect((await t.call('meera', 'GET', `/invoices/${inv.id}/reminders/send-now`)).json().available).toBe(false);
+    t.clock.t = day('2027-01-25') + 25 * 3_600_000;
+    expect((await t.call('meera', 'POST', `/invoices/${inv.id}/reminders/send-now`, { confirm: true })).statusCode).toBe(201);
+    expect(t.wa.sent).toHaveLength(2);
+  });
+  it('falls back to email when WhatsApp fails, and logs a failure without starting the cooldown', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    t.clock.t = day('2027-01-25');
+    t.wa.next.push({ ok: false, permanent: true, error: 'not on WhatsApp' });
+    const r = await t.call('meera', 'POST', `/invoices/${inv.id}/reminders/send-now`, { confirm: true });
+    expect(r.json()).toEqual({ channel: 'EMAIL' });
+    expect(t.mail.sent).toHaveLength(1);
+    expect((await t.pg.query(`SELECT channel, status FROM payment_reminders WHERE step = 'MANUAL' ORDER BY channel DESC`)).rows).toEqual([{ channel: 'WHATSAPP', status: 'FAILED' }, { channel: 'EMAIL', status: 'SENT' }]);
+
+    const t2 = await setup();
+    const inv2 = await invoiced(t2);
+    t2.clock.t = day('2027-01-25');
+    t2.wa.next.push({ ok: false, permanent: true, error: 'x' });
+    t2.mail.next.push({ ok: false, permanent: true, error: 'y' });
+    const bad = await t2.call('meera', 'POST', `/invoices/${inv2.id}/reminders/send-now`, { confirm: true });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().message).toMatch(/could not be delivered/);
+    expect((await t2.call('meera', 'POST', `/invoices/${inv2.id}/reminders/send-now`, { confirm: true })).statusCode).toBe(201); // retry at once
+  });
+  it('needs consent, a reachable client, an unpaid invoice, and a manager', async () => {
+    const noConsent = await setup({ consent: false });
+    const a = await invoiced(noConsent);
+    noConsent.clock.t = day('2027-01-25');
+    expect((await noConsent.call('meera', 'POST', `/invoices/${a.id}/reminders/send-now`, { confirm: true })).json().message).toMatch(/Allow messages to your clients/);
+    const t = await setup();
+    const inv = await invoiced(t, {});
+    t.clock.t = day('2027-01-25');
+    expect((await t.call('meera', 'POST', `/invoices/${inv.id}/reminders/send-now`, { confirm: true })).json().message).toMatch(/no mobile number or email/);
+    expect((await t.call('rohan', 'POST', `/invoices/${inv.id}/reminders/send-now`, { confirm: true })).statusCode).toBe(404);
+    expect((await t.call('ca', 'POST', `/invoices/${inv.id}/reminders/send-now`, { confirm: true })).statusCode).toBe(403);
+    const paid = await setup();
+    const p = await invoiced(paid);
+    paid.clock.t = day('2027-01-25');
+    await paid.call('meera', 'POST', `/invoices/${p.id}/payments`, { creditPaise: 14_750_000, tdsPaise: 0, receivedOn: '2027-01-20' });
+    expect((await paid.call('meera', 'POST', `/invoices/${p.id}/reminders/send-now`, { confirm: true })).json().message).toMatch(/Nothing is owed/);
+  });
+});
+
+/** A Razorpay "payment.captured" for this invoice. */
+const captured = (invoiceId: string | null, o: { id?: string; amount?: number; currency?: string; status?: string; method?: string } = {}) => ({
+  entity: 'event', event: 'payment.captured',
+  payload: { payment: { entity: { id: o.id ?? 'pay_001', amount: o.amount ?? 5_000_000, currency: o.currency ?? 'INR', status: o.status ?? 'captured', method: o.method ?? 'upi', created_at: ts('2027-01-20T06:00:00Z'), notes: invoiceId ? { invoice_id: invoiceId } : [] } } },
+});
+const invoiceRow = async (t: T, id: string) => (await t.pg.query<{ status: string; settled: string }>(`SELECT status, amount_settled_paise::text AS settled FROM invoices WHERE invoice_id = '${id}'`)).rows[0]!;
+
+describe('payment gateway webhook', () => {
+  it('marks an invoice part paid and then paid, as the system, and stops the reminders', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.worker.runOnce(new Date(day('2026-12-01')));
+    const a = await t.gwHook(captured(inv.id), { eventId: 'evt_1' });
+    expect(a.statusCode).toBe(200);
+    expect(a.json()).toEqual({ result: 'APPLIED', reason: null });
+    expect(await invoiceRow(t, inv.id)).toEqual({ status: 'PARTIALLY_PAID', settled: '5000000' });
+    const row = (await t.pg.query<{ credit_paise: string; tds_paise: string; utr: string; method: string; source: string; recorded_by: string | null; received_on: Date }>(`SELECT credit_paise::text, tds_paise::text, utr, method, source, recorded_by, received_on FROM payments`)).rows[0]!;
+    expect(row).toMatchObject({ credit_paise: '5000000', tds_paise: '0', utr: 'pay_001', method: 'UPI', source: 'GATEWAY', recorded_by: null });
+    expect((await t.gwHook(captured(inv.id, { id: 'pay_002', amount: 9_750_000, method: 'card' }))).json().result).toBe('APPLIED');
+    expect(await invoiceRow(t, inv.id)).toEqual({ status: 'PAID', settled: '14750000' });
+    expect((await t.pg.query(`SELECT status FROM payment_reminders WHERE status = 'PENDING'`)).rows).toHaveLength(0); // all four were cancelled
+    expect((await t.pg.query(`SELECT method FROM payments ORDER BY created_at DESC LIMIT 1`)).rows[0]).toEqual({ method: 'OTHER' });
+    const reg = (await t.call('meera', 'GET', `/invoices/${inv.id}`)).json();
+    expect(reg.payments).toHaveLength(2);
+  });
+  it('applies a payment once, however many times or ways the gateway tells us', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    expect((await t.gwHook(captured(inv.id))).json().result).toBe('APPLIED');
+    expect((await t.gwHook(captured(inv.id))).json()).toEqual({ result: 'DUPLICATE' });
+    expect((await t.gwHook({ ...captured(inv.id), event: 'order.paid' })).json()).toEqual({ result: 'DUPLICATE' });
+    expect((await t.pg.query(`SELECT 1 FROM payments`)).rows).toHaveLength(1);
+    expect(await invoiceRow(t, inv.id)).toMatchObject({ settled: '5000000' });
+  });
+  it('keeps the raw callback as hashed evidence', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.gwHook(captured(inv.id));
+    const e = (await t.pg.query<{ sha256_hex: string; raw_object_key: string }>(`SELECT sha256_hex, raw_object_key FROM evidence_artifacts WHERE sender_meta->>'kind' = 'GATEWAY_EVENT'`)).rows;
+    expect(e).toHaveLength(1);
+    expect(e[0]!.raw_object_key).toBe(`gateway/${WB}/${e[0]!.sha256_hex}.json`);
+    expect(await t.store.get(e[0]!.raw_object_key)).toBeTruthy();
+    expect((await t.pg.query(`SELECT payload_sha256 FROM gateway_events`)).rows[0]).toEqual({ payload_sha256: e[0]!.sha256_hex });
+  });
+  it('refuses unsigned or wrongly signed callbacks, and is off when no secret is set', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    expect((await t.gwHook(captured(inv.id), { secret: 'nope' })).statusCode).toBe(401);
+    expect((await t.pg.query(`SELECT 1 FROM payments`)).rows).toHaveLength(0);
+    const off = await setup({ gateway: false });
+    const i2 = await invoiced(off);
+    expect((await off.gwHook(captured(i2.id))).statusCode).toBe(404);
+  });
+  it('does not guess: other events, unknown invoices, failed or foreign-currency payments are set aside', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    expect((await t.gwHook({ event: 'payment.failed', payload: {} })).json()).toEqual({ result: 'IGNORED_EVENT' });
+    expect((await t.gwHook(captured(null, { id: 'pay_a' }))).json()).toEqual({ result: 'IGNORED', reason: 'NO_INVOICE_IN_NOTES' });
+    expect((await t.gwHook(captured('00000000-0000-4000-8000-0000000000ff', { id: 'pay_b' }))).json()).toEqual({ result: 'IGNORED', reason: 'UNKNOWN_INVOICE' });
+    expect((await t.gwHook(captured(inv.id, { id: 'pay_c', status: 'authorized' }))).json().reason).toBe('STATUS_AUTHORIZED');
+    expect((await t.gwHook(captured(inv.id, { id: 'pay_d', currency: 'USD' }))).json().reason).toBe('NOT_INR');
+    expect((await t.pg.query(`SELECT 1 FROM payments`)).rows).toHaveLength(0);
+    expect((await t.gwHook(captured(inv.id, { id: 'pay_a' }))).json()).toEqual({ result: 'DUPLICATE' }); // the same payment id never gets a second look
+  });
+  it('rejects more than is owed and a payment on a paid invoice, and shows them to the manager only', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    expect((await t.gwHook(captured(inv.id, { id: 'pay_x', amount: 20_000_000 }))).json()).toEqual({ result: 'REJECTED', reason: 'MORE_THAN_OUTSTANDING' });
+    expect(await invoiceRow(t, inv.id)).toMatchObject({ status: 'ISSUED', settled: '0' });
+    await t.gwHook(captured(inv.id, { id: 'pay_full', amount: 14_750_000 }));
+    expect((await t.gwHook(captured(inv.id, { id: 'pay_late', amount: 100_000 }))).json()).toEqual({ result: 'REJECTED', reason: 'ALREADY_PAID' });
+    const ev = (await t.call('meera', 'GET', `/workspaces/${WB}/gateway-events`)).json().events;
+    expect(ev.map((e: any) => [e.paymentId, e.reason])).toEqual([['pay_late', 'ALREADY_PAID'], ['pay_x', 'MORE_THAN_OUTSTANDING']]);
+    expect((await t.call('rohan', 'GET', `/workspaces/${WB}/gateway-events`)).json().events).toEqual([]);
+    expect((await t.pg.query(`SELECT 1 FROM payments`)).rows).toHaveLength(1);
+  });
+});

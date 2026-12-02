@@ -8,7 +8,7 @@ const base: NoticeState = {
   channels: { email: 'accounts@percept.example', whatsapp: '+919820001234' },
   consented: true,
   nextAllowedOn: null,
-  history: [{ id: 'n1', at: '2027-02-20T05:00:00.000Z', channel: 'EMAIL', recipient: 'accounts@percept.example', status: 'SENT', error: null, sha256: 'abcdef0123456789'.repeat(4) }],
+  history: [{ id: 'n1', at: '2027-02-20T05:00:00.000Z', channel: 'EMAIL', recipient: 'accounts@percept.example', status: 'SENT', error: null, sha256: 'abcdef0123456789'.repeat(4) , delivery: null}],
 };
 
 describe('gentle notice wording (US-08.09)', () => {

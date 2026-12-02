@@ -5,6 +5,7 @@ import type { Db } from '../auth/users.js';
 import { sha256Hex, type EvidenceStore } from '../evidence.js';
 import type { EmailSender, SendResult, WhatsAppSender } from '../notify/senders.js';
 import { mapDbError, WsError } from '../workspaces/repo.js';
+import type { Delivery } from './reminders.js';
 
 const TOLERANCE = 100;
 
@@ -19,7 +20,7 @@ export interface NoticeState {
   channels: { email: string | null; whatsapp: string | null };
   consented: boolean;
   nextAllowedOn: string | null;
-  history: { id: string; at: string; channel: 'EMAIL' | 'WHATSAPP'; recipient: string; status: 'SENT' | 'FAILED'; error: string | null; sha256: string }[];
+  history: { id: string; at: string; channel: 'EMAIL' | 'WHATSAPP'; recipient: string; status: 'SENT' | 'FAILED'; error: string | null; sha256: string; delivery: Delivery | null }[];
 }
 
 interface Facts {
@@ -76,11 +77,12 @@ export class NoticeService {
     return this.db.asUser(userId, async (tx) => {
       const f = await this.facts(tx, invoiceId);
       const a = this.assess(f, asOf);
-      const h = await tx.query<{ id: string; at: string; channel: 'EMAIL' | 'WHATSAPP'; recipient: string; status: 'SENT' | 'FAILED'; error: string | null; sha: string }>(
-        `SELECT notice_id AS id, created_at::text AS at, channel, recipient, status, error, body_sha256 AS sha FROM invoice_notices WHERE invoice_id = $1 ORDER BY created_at DESC LIMIT 20`,
+      const h = await tx.query<{ id: string; at: string; channel: 'EMAIL' | 'WHATSAPP'; recipient: string; status: 'SENT' | 'FAILED'; error: string | null; sha: string; d_status: Delivery['status'] | null; d_at: string | null; r_at: string | null; d_fail: string | null }>(
+        `SELECT n.notice_id AS id, n.created_at::text AS at, n.channel, n.recipient, n.status, n.error, n.body_sha256 AS sha, w.status AS d_status, w.delivered_at::text AS d_at, w.read_at::text AS r_at, w.failure AS d_fail
+         FROM invoice_notices n LEFT JOIN wa_messages w ON w.kind = 'NOTICE' AND w.ref_id = n.notice_id WHERE n.invoice_id = $1 ORDER BY n.created_at DESC LIMIT 20`,
         [invoiceId],
       );
-      const history = h.rows.map((x) => ({ id: x.id, at: new Date(x.at).toISOString(), channel: x.channel, recipient: x.recipient, status: x.status, error: x.error, sha256: x.sha }));
+      const history = h.rows.map((x) => ({ id: x.id, at: new Date(x.at).toISOString(), channel: x.channel, recipient: x.recipient, status: x.status, error: x.error, sha256: x.sha, delivery: x.d_status ? { status: x.d_status, deliveredAt: x.d_at ? new Date(x.d_at).toISOString() : null, readAt: x.r_at ? new Date(x.r_at).toISOString() : null, failure: x.d_fail } : null }));
       const lastSent = h.rows.find((x) => x.status === 'SENT');
       const next = lastSent ? addDays(todayIST(new Date(lastSent.at)), NOTICE_COOLDOWN_DAYS) : null;
       const d = a.reason ? null : this.draft(f, a.live, a.daysOverdue);
@@ -144,7 +146,10 @@ export class NoticeService {
       res = { ok: false, permanent: false, error: (e as Error).message };
     }
     await this.db
-      .asUser(userId, (tx) => tx.query(`SELECT app.record_invoice_notice($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [invoiceId, req.channel, to, subject, text, key, sha, bytes.length, res.ok ? 'SENT' : 'FAILED', res.ok ? null : res.error, this.now().toISOString()]))
+      .asUser(userId, async (tx) => {
+        const n = await tx.query<{ id: string }>(`SELECT app.record_invoice_notice($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS id`, [invoiceId, req.channel, to, subject, text, key, sha, bytes.length, res.ok ? 'SENT' : 'FAILED', res.ok ? null : res.error, this.now().toISOString()]);
+        if (res.ok && req.channel === 'WHATSAPP') await tx.query(`SELECT app.track_wa_message($1, 'NOTICE', $2, $3, $4)`, [invoiceId, n.rows[0]!.id, res.id, this.now().toISOString()]);
+      })
       .catch((e) => {
         if (/NOTICE_FORBIDDEN/.test((e as Error).message ?? '')) throw new WsError('FORBIDDEN');
         return mapDbError(e);

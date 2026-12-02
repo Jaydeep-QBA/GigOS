@@ -74,12 +74,12 @@ export class ReminderWorker {
     const inv = await this.db.query<{ invoice_id: string; workspace_id: string; due: string }>(
       `SELECT i.invoice_id, i.workspace_id, to_char(i.due_date, 'YYYY-MM-DD') AS due FROM invoices i
        WHERE i.status IN ('ISSUED', 'PARTIALLY_PAID') AND i.invoice_type IN ('FULL', 'ADVANCE', 'BALANCE')
-         AND NOT EXISTS (SELECT 1 FROM payment_reminders r WHERE r.invoice_id = i.invoice_id) LIMIT 200`,
+         AND NOT EXISTS (SELECT 1 FROM payment_reminders r WHERE r.invoice_id = i.invoice_id AND r.step <> 'MANUAL') LIMIT 200`,
     );
     for (const i of inv.rows) {
       for (const p of planReminders(i.due, today)) {
         await this.db.query(
-          `INSERT INTO payment_reminders (invoice_id, workspace_id, step, scheduled_for, status, skip_reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (invoice_id, step) DO NOTHING`,
+          `INSERT INTO payment_reminders (invoice_id, workspace_id, step, scheduled_for, status, skip_reason) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (invoice_id, step) WHERE step <> 'MANUAL' DO NOTHING`,
           [i.invoice_id, i.workspace_id, p.step, p.scheduledFor, p.past ? 'SKIPPED' : 'PENDING', p.past ? 'BEFORE_PLANNING' : null],
         );
       }
@@ -167,6 +167,10 @@ export class ReminderWorker {
     if (result.ok) {
       // The status guard means a payment that landed while we were sending cannot be followed by a "sent" record on a cancelled row.
       await this.db.query(`UPDATE payment_reminders SET status = 'SENT', channel = $2, attempts = $3, sent_at = now(), error = NULL WHERE reminder_id = $1 AND status = 'PENDING'`, [row.reminder_id, channel, attempts]);
+      // Remember the provider's message id so its delivery and read receipts can be matched to this reminder.
+      if (channel === 'WHATSAPP') {
+        await this.db.query(`INSERT INTO wa_messages (provider_message_id, workspace_id, invoice_id, kind, ref_id) SELECT $1, workspace_id, invoice_id, 'REMINDER', reminder_id FROM payment_reminders WHERE reminder_id = $2 ON CONFLICT DO NOTHING`, [result.id, row.reminder_id]);
+      }
       return 'sent';
     }
     if (!result.permanent && attempts < this.o.maxAttempts) {

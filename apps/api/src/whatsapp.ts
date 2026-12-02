@@ -87,3 +87,49 @@ export function parseWebhook(json: unknown): InboundMessage[] {
 
 /** Media size limits from the FRD (FR-01.1): voice 16 MB, image 5 MB, documents 100 MB. */
 export const MEDIA_LIMITS_BYTES = { audio: 16 * 1024 * 1024, image: 5 * 1024 * 1024, document: 100 * 1024 * 1024 } as const;
+
+export type WaDeliveryStatus = 'SENT' | 'DELIVERED' | 'READ' | 'FAILED';
+
+export interface WaStatus {
+  /** The provider message id returned when the message was sent. */
+  id: string;
+  status: WaDeliveryStatus;
+  /** When the provider says it happened. */
+  at: Date;
+  failure?: string;
+}
+
+const statusItem = z
+  .object({
+    id: z.string(),
+    status: z.string(),
+    timestamp: z.string().optional(),
+    errors: z.array(z.object({ code: z.number().optional(), title: z.string().optional(), message: z.string().optional() }).passthrough()).optional(),
+  })
+  .passthrough();
+
+/** Delivery callbacks ("sent", "delivered", "read", "failed") for messages we sent. Anything unrecognised is ignored. */
+export function parseStatuses(json: unknown): WaStatus[] {
+  const parsed = webhook.safeParse(json);
+  if (!parsed.success) return [];
+  const out: WaStatus[] = [];
+  for (const entry of parsed.data.entry) {
+    for (const change of entry.changes) {
+      for (const raw of change.value.statuses ?? []) {
+        const s = statusItem.safeParse(raw);
+        if (!s.success) continue;
+        const status = ({ sent: 'SENT', delivered: 'DELIVERED', read: 'READ', failed: 'FAILED' } as Record<string, WaDeliveryStatus | undefined>)[s.data.status];
+        if (!status) continue;
+        const secs = Number(s.data.timestamp);
+        const e = s.data.errors?.[0];
+        out.push({
+          id: s.data.id,
+          status,
+          at: Number.isFinite(secs) && secs > 0 ? new Date(secs * 1000) : new Date(),
+          ...(status === 'FAILED' ? { failure: e ? `${e.code ?? ''} ${e.title ?? e.message ?? 'not delivered'}`.trim() : 'not delivered' } : {}),
+        });
+      }
+    }
+  }
+  return out;
+}

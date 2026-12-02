@@ -156,7 +156,8 @@ export class OdrService {
       const cn = await tx.query<{ on: string; number: string; gross: string }>(`SELECT to_char(invoice_date, 'YYYY-MM-DD') AS on, invoice_number AS number, gross_total_paise::text AS gross FROM invoices WHERE original_invoice_id = $1 AND invoice_type = 'CREDIT_NOTE' AND status <> 'CANCELLED' ORDER BY invoice_date`, [invoiceId]);
       const sent = await tx.query<{ at: string; channel: string; step: ReminderStep }>(`SELECT sent_at::text AS at, channel, step FROM payment_reminders WHERE invoice_id = $1 AND status = 'SENT' ORDER BY sent_at`, [invoiceId]);
       const notes = await tx.query<{ at: string; channel: string }>(`SELECT created_at::text AS at, channel FROM invoice_notices WHERE invoice_id = $1 AND status = 'SENT' ORDER BY created_at`, [invoiceId]);
-      return { f, a, pay: pay.rows, cn: cn.rows, sent: sent.rows, notes: notes.rows };
+      const receipts = await tx.query<{ status: string; at: string }>(`SELECT status, COALESCE(read_at, delivered_at, updated_at)::text AS at FROM wa_messages WHERE invoice_id = $1 AND status IN ('DELIVERED', 'READ') ORDER BY COALESCE(read_at, delivered_at)`, [invoiceId]);
+      return { f, a, pay: pay.rows, cn: cn.rows, sent: sent.rows, notes: notes.rows, receipts: receipts.rows };
     });
     const { f, a } = gathered;
     const invoicePdf = await this.store.get(`invoices/${f.ws}/${invoiceId}.pdf`);
@@ -175,6 +176,7 @@ export class OdrService {
     const proof: ProofRow[] = [
       { at: formatDateIN(f.date), channel: 'Invoice issued', what: `Invoice ${f.number} issued to ${f.client}` },
       ...gathered.sent.map((s) => ({ at: ist(s.at), channel: s.channel === 'EMAIL' ? 'Email' : 'WhatsApp', what: `Payment reminder: ${STEP_WORDS[s.step]}` })),
+      ...gathered.receipts.map((r) => ({ at: ist(r.at), channel: 'WhatsApp', what: `Delivery receipt from WhatsApp: ${r.status === 'READ' ? 'read by the recipient' : 'delivered to the recipient\'s phone'}` })),
       ...gathered.notes.map((n) => ({ at: ist(n.at), channel: n.channel === 'EMAIL' ? 'Email' : 'WhatsApp', what: 'Gentle s.43B(h) payment notice with the invoice' })),
     ];
 

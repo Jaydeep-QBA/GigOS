@@ -3,11 +3,11 @@ import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { todayIST, formatDateIN, formatINR } from '@stageledger/domain';
 import { useAuth } from '../../src/auth/AuthProvider';
-import { serverMessage, type InvoiceDetail, type ReminderState } from '../../src/invoicing/api';
+import { serverMessage, type InvoiceDetail, type ReminderState, type SendNowState } from '../../src/invoicing/api';
 import { rupeesToPaise } from '../../src/band/form';
 import { shareBytes } from '../../src/invoicing/share';
 import { buildPayment, type PaymentForm } from '../../src/invoicing/form';
-import { invoiceView, paymentOutcome, reminderView } from '../../src/invoicing/viewmodel';
+import { invoiceView, paymentOutcome, reminderView, sendNowView } from '../../src/invoicing/viewmodel';
 import { colors, radius, space } from '../../src/theme';
 import { Button, ErrorText, Field, Muted, Title } from '../../src/ui/kit';
 
@@ -24,6 +24,7 @@ export default function InvoiceScreen() {
   const [credit, setCredit] = useState<{ reason: string; amount: string } | null>(null);
   const [rem, setRem] = useState<ReminderState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sendNow, setSendNow] = useState<SendNowState | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -56,6 +57,30 @@ export default function InvoiceScreen() {
       setRem(await invoicing.reminders(invoiceId));
     } catch (e) {
       setError(serverMessage(e, 'Could not change reminders.'));
+    }
+  }
+
+  async function openSendNow() {
+    setError(null);
+    try {
+      setSendNow(await invoicing.sendNowState(invoiceId));
+    } catch (e) {
+      setError(serverMessage(e, 'Could not prepare the reminder.'));
+    }
+  }
+
+  async function confirmSendNow() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await invoicing.sendNow(invoiceId);
+      setSendNow(null);
+      setNotice({ text: `Reminder sent by ${r.channel === 'WHATSAPP' ? 'WhatsApp' : 'email'}.`, tone: 'ok' });
+      setRem(await invoicing.reminders(invoiceId));
+    } catch (e) {
+      setError(serverMessage(e, 'The reminder could not be sent.'));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -138,7 +163,7 @@ export default function InvoiceScreen() {
         </View>
       ) : null}
 
-      {rem && detail.invoice.kind !== 'CREDIT_NOTE' ? <RemindersCard state={rem} live={v.canRecordPayment} onToggle={toggleInvoiceReminders} onAllow={allowMessages} /> : null}
+      {rem && detail.invoice.kind !== 'CREDIT_NOTE' ? <RemindersCard state={rem} live={v.canRecordPayment} onToggle={toggleInvoiceReminders} onAllow={allowMessages} onSendNow={openSendNow} sendNow={sendNow} onConfirm={confirmSendNow} onCancel={() => setSendNow(null)} busy={busy} /> : null}
 
       {v.canRecordPayment && !pay ? <Button title="Record a payment" secondary onPress={() => setPay({ credit: '', tds: '', dateInput: '', utr: '' })} /> : null}
       {pay ? (
@@ -167,8 +192,9 @@ export default function InvoiceScreen() {
   );
 }
 
-function RemindersCard({ state, live, onToggle, onAllow }: { state: ReminderState; live: boolean; onToggle(): void; onAllow(): void }) {
+function RemindersCard({ state, live, onToggle, onAllow, onSendNow, sendNow, onConfirm, onCancel, busy }: { state: ReminderState; live: boolean; onToggle(): void; onAllow(): void; onSendNow(): void; sendNow: SendNowState | null; onConfirm(): void; onCancel(): void; busy: boolean }) {
   const v = reminderView(state, live);
+  const sn = sendNow ? sendNowView(sendNow) : null;
   const tone = (t: string) => (t === 'ok' ? colors.ok : t === 'danger' ? colors.danger : t === 'warn' ? colors.warn : colors.textMuted);
   return (
     <View style={s.card}>
@@ -181,9 +207,20 @@ function RemindersCard({ state, live, onToggle, onAllow }: { state: ReminderStat
             <Text style={s.text}>{r.label} · {r.when}</Text>
             <Text style={{ color: tone(r.tone), fontSize: 13, fontWeight: '700' }}>{r.status}</Text>
           </View>
+          {r.delivery ? <Muted>{r.delivery}</Muted> : null}
           {r.note ? <Muted>{r.note}</Muted> : null}
         </View>
       ))}
+      {live && !sn ? <Button title="Send reminder now" secondary onPress={onSendNow} /> : null}
+      {sn?.reason ? <Text style={{ color: colors.warn }}>{sn.reason}</Text> : null}
+      {sn?.confirm ? (
+        <View style={{ gap: space.sm }}>
+          <Text style={s.text}>{sn.confirm.heading}</Text>
+          <Muted>{sn.confirm.text}</Muted>
+          <Button title={sn.confirm.button} onPress={onConfirm} busy={busy} />
+        </View>
+      ) : null}
+      {sn ? <Button title="Cancel" secondary onPress={onCancel} /> : null}
       {live ? <Button title={v.invoiceSwitch} secondary onPress={onToggle} /> : null}
     </View>
   );

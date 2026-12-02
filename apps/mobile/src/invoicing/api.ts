@@ -1,5 +1,5 @@
 import { ApiError, createHttp, type FetchLike } from '../auth/api';
-import type { EvidenceItem, NoticeState } from './notice-types';
+import type { Delivery, EvidenceItem, GatewayEvent, NoticeState, SendNowState } from './notice-types';
 import type { TdsImportResult, TdsLedger } from './tds-types';
 
 export type * from './tds-types';
@@ -145,12 +145,13 @@ export interface PaymentResult {
 }
 
 export interface ReminderItem {
-  step: 'DUE_MINUS_2' | 'DUE' | 'OVERDUE_7' | 'OVERDUE_30';
+  step: 'DUE_MINUS_2' | 'DUE' | 'OVERDUE_7' | 'OVERDUE_30' | 'MANUAL';
   label: string;
   scheduledFor: string;
   status: 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED' | 'CANCELLED';
   channel: 'WHATSAPP' | 'EMAIL' | null;
   sentAt: string | null;
+  delivery: Delivery | null;
   note: string | null;
 }
 
@@ -344,6 +345,9 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     recordPayment: (id: string, p: { creditPaise: number; tdsPaise?: number; receivedOn: string; utr?: string; method?: string }) => call<PaymentResult>('POST', `/invoices/${id}/payments`, p),
     creditNote: (id: string, p: { reason: string; creditTaxablePaise?: number }) => call<{ invoice: Invoice }>('POST', `/invoices/${id}/credit-note`, p).then((x) => x.invoice),
     reminders: (invoiceId: string) => call<ReminderState>('GET', `/invoices/${invoiceId}/reminders`),
+    sendNowState: (invoiceId: string) => call<SendNowState>('GET', `/invoices/${invoiceId}/reminders/send-now`),
+    sendNow: (invoiceId: string) => call<{ channel: 'WHATSAPP' | 'EMAIL' }>('POST', `/invoices/${invoiceId}/reminders/send-now`, { confirm: true }),
+    gatewayEvents: (ws: string) => call<{ events: GatewayEvent[] }>('GET', `/workspaces/${ws}/gateway-events`),
     setReminders: (invoiceId: string, enabled: boolean) => call<void>('PUT', `/invoices/${invoiceId}/reminders`, { enabled }),
     setClientReminders: (ws: string, clientId: string, paused: boolean) => call<void>('PUT', `/workspaces/${ws}/clients/${clientId}/reminders`, { paused }),
     /** DPDP: whether the artist has allowed messages to their clients (purpose CLIENT_PAYMENT_REMINDERS). */

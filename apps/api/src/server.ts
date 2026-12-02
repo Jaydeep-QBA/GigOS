@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import { sha256Hex, type EvidenceRepo, type EvidenceStore, KeyConflictError } from './evidence.js';
-import { parseWebhook, verifyMetaSignature } from './whatsapp.js';
+import { parseStatuses, parseWebhook, verifyMetaSignature, type WaStatus } from './whatsapp.js';
 import { registerAuthRoutes, type AuthDeps } from './auth/routes.js';
 import { registerGigRoutes, type GigDeps } from './gigs/routes.js';
 import { registerFinanceRoutes, type FinanceDeps } from './finance/routes.js';
@@ -13,6 +13,8 @@ export interface ServerDeps {
   store: EvidenceStore;
   repo: EvidenceRepo;
   whatsapp: { appSecret: string; verifyToken: string };
+  /** Delivery callbacks from the WhatsApp webhook ("delivered", "read", "failed"). */
+  onStatuses?: (statuses: WaStatus[]) => Promise<unknown>;
   /** Resolves which workspace an inbound sender's phone belongs to. Unknown senders get a sign-up reply (US-02.01 AC-3). */
   resolveWorkspace(waId: string): Promise<string | null>;
   /** Hand a stored artifact to the async pipeline (media download → STT → extraction). */
@@ -93,6 +95,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       return reply.code(400).send({ error: 'invalid json' });
     }
     const messages = parseWebhook(json);
+    const statuses = parseStatuses(json);
+    if (statuses.length && deps.onStatuses) await deps.onStatuses(statuses); // a failure here returns 5xx so Meta retries
 
     let created = 0;
     for (const m of messages) {
@@ -123,7 +127,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       await deps.enqueue({ artifactKey: key, sha256Hex: digest, messageId: m.id, workspaceId });
       created++;
     }
-    return reply.code(200).send({ received: messages.length, created });
+    return reply.code(200).send({ received: messages.length, created, statuses: statuses.length });
   });
 
   return app;

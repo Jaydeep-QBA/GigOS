@@ -1,10 +1,35 @@
+/** What the phone company has told us about a WhatsApp message. */
+export interface Delivery {
+  status: 'SENT' | 'DELIVERED' | 'READ' | 'FAILED';
+  deliveredAt: string | null;
+  readAt: string | null;
+  failure: string | null;
+}
+
+export interface SendNowState {
+  available: boolean;
+  reason: string | null;
+  preview: { channel: 'WHATSAPP' | 'EMAIL'; to: string; text: string; subject: string | null } | null;
+  lastManualAt: string | null;
+}
+
+export interface GatewayEvent {
+  id: string;
+  paymentId: string;
+  invoiceId: string | null;
+  amountPaise: number;
+  status: string;
+  reason: string | null;
+  at: string;
+}
+
 export interface NoticeState {
   eligible: { ok: true } | { ok: false; reason: string };
   draft: { subject: string; body: string; whatsappText: string } | null;
   channels: { email: string | null; whatsapp: string | null };
   consented: boolean;
   nextAllowedOn: string | null;
-  history: { id: string; at: string; channel: 'EMAIL' | 'WHATSAPP'; recipient: string; status: 'SENT' | 'FAILED'; error: string | null; sha256: string }[];
+  history: { id: string; at: string; channel: 'EMAIL' | 'WHATSAPP'; recipient: string; status: 'SENT' | 'FAILED'; error: string | null; sha256: string; delivery: Delivery | null }[];
 }
 
 export interface EvidenceItem {
