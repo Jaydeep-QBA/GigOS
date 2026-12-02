@@ -1,5 +1,5 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary, GatewayEvent } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary, GatewayEvent, PrivacyState } from './api';
 import type { Delivery } from './notice-types';
 
 export interface OdrView {
@@ -449,5 +449,39 @@ export function gatewayEventsView(events: GatewayEvent[]): { empty: string | nul
       why: (e.reason && WHY[e.reason]) || (e.reason?.startsWith('STATUS_') ? 'The payment had not been captured yet.' : 'Needs a look.'),
       tone: e.status === 'REJECTED' ? 'warn' : 'muted',
     })),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Privacy Centre (DPDP rights)
+// ---------------------------------------------------------------------------------------------------------
+
+const RIGHTS_WORDS: Record<string, string> = {
+  EXPORT: 'You downloaded your data',
+  ERASURE: 'You asked for your account to be deleted',
+  CORRECTION: 'You corrected your legal details',
+  WITHDRAWAL: 'You withdrew a permission',
+  NOMINATION: 'You changed your nominee',
+  NOMINEE_CLAIM: 'Your nominee asked to act for you',
+  BREACH_NOTICE: 'We told you about a security incident',
+};
+const RIGHTS_STATUS_WORDS: Record<string, string> = { PENDING: 'waiting', DONE: 'done', CANCELLED: 'cancelled', REFUSED: 'could not be done' };
+
+export interface PrivacyView {
+  erasure: { scheduled: boolean; text: string | null; keep: string[] };
+  nominee: string | null;
+  history: { id: string; line: string }[];
+}
+
+export function privacyView(p: PrivacyState): PrivacyView {
+  const pending = p.requests.find((r) => r.kind === 'ERASURE' && r.status === 'PENDING');
+  return {
+    erasure: {
+      scheduled: !!pending,
+      text: pending?.dueAt ? `Your account will be deleted on ${formatDateIN(pending.dueAt.slice(0, 10))}. You can cancel until then.` : null,
+      keep: p.keptOnErasure.map((k) => `${k.category}: ${k.why}`),
+    },
+    nominee: p.nominee ? `${p.nominee.name} (${p.nominee.relationship}), ${p.nominee.phone}` : null,
+    history: p.requests.map((r) => ({ id: r.id, line: `${formatDateIN(r.at.slice(0, 10))} · ${RIGHTS_WORDS[r.kind] ?? r.kind} · ${RIGHTS_STATUS_WORDS[r.status] ?? r.status}` })),
   };
 }

@@ -115,5 +115,6 @@ export class UserRepo {
        VALUES ($1, $2, $3, $4, $5, $6)`,
       [userId, purpose, NOTICE_VERSION, language, granted ? 'GRANTED' : 'WITHDRAWN', ipHash],
     );
+    if (!granted) await this.db.query(`INSERT INTO rights_requests (user_id, kind, status, completed_at, detail) VALUES ($1,'WITHDRAWAL','DONE',now(),$2::jsonb)`, [userId, JSON.stringify({ purpose })]);
   }
 }

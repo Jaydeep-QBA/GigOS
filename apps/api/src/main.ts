@@ -12,6 +12,7 @@ import { InvoiceService } from './invoicing/service.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
 import { RazorpayLinks } from './invoicing/payment-link.js';
+import { PrivacyService } from './privacy/service.js';
 import { ReceiptFallback } from './notify/fallback.js';
 import { ReceiptRepo } from './notify/receipts.js';
 import { ReminderWorker } from './notify/reminders.js';
@@ -40,6 +41,8 @@ const evidenceStore = new FileEvidenceStore(process.env['EVIDENCE_DIR'] ?? '.evi
 const box = new SecretBox(process.env['FIELD_ENCRYPTION_KEY'] ?? '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', process.env['FIELD_HASH_KEY'] ?? '0f1e2d3c4b5a69788796a5b4c3d2e1f0');
 const profiles = new TaxProfileRepo(db, box);
 
+const privacy = new PrivacyService(db, evidenceStore, { email: consoleEmail, whatsapp: consoleWhatsApp });
+setInterval(() => void privacy.runDueErasures().then(() => privacy.purgeAudit()).catch((e) => console.error('erasure run failed', e)), 15 * 60_000).unref();
 const receipts = new ReceiptRepo(db, (ids) => new ReceiptFallback(db, consoleEmail).run(ids));
 const app = buildServer({
   onStatuses: (s) => receipts.apply(s),
@@ -65,6 +68,7 @@ const app = buildServer({
   devices: { db, tokens },
   workspaces: { workspaces: new WorkspaceRepo(db), lineup: new LineupRepo(db), tokens },
   finance: { finance: new FinanceRepo(db, evidenceStore), tokens },
+  privacy: { privacy, tokens, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
   invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_KEY_ID'] && process.env['RAZORPAY_KEY_SECRET'] ? { paymentLinks: new RazorpayLinks(process.env['RAZORPAY_KEY_ID'], process.env['RAZORPAY_KEY_SECRET']) } : {}), ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
 });
 

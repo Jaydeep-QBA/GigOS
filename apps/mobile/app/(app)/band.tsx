@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError } from '../../src/auth/api';
@@ -23,6 +23,7 @@ const MESSAGES: Partial<Record<string, string>> = {
 };
 
 export default function BandScreen() {
+  const router = useRouter();
   const { gigs: gigsApi, band: api } = useAuth();
   const [invitations, setInvitations] = useState<MyInvitation[]>([]);
   const [bands, setBands] = useState<Workspace[]>([]);
@@ -172,6 +173,7 @@ export default function BandScreen() {
           ) : null}
         </>
       )}
+      <Button title="Privacy and my data" secondary onPress={() => router.push('/privacy')} />
     </ScrollView>
   );
 }

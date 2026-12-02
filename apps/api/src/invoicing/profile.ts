@@ -103,6 +103,7 @@ export class TaxProfileRepo {
     return this.db
       .asUser(userId, async (tx) => {
         await this.requireManager(tx, wsId);
+        const before = (await tx.query<{ legal_name: string; gstin: string | null; pan_hash: string }>(`SELECT legal_name, gstin, pan_hash FROM workspace_tax_profiles WHERE workspace_id = $1`, [wsId])).rows[0];
         await tx.query(
           `INSERT INTO workspace_tax_profiles (workspace_id, legal_name, trade_name, address, state_code, gst_status, gstin, pan_encrypted, pan_hash, pan_last4,
               udyam_number, udyam_reg_date, upi_vpa, bank_encrypted, bank_last4, ifsc, updated_at)
@@ -118,6 +119,11 @@ export class TaxProfileRepo {
             i.bank ? this.box.encrypt(JSON.stringify({ ...i.bank, ifsc: i.bank.ifsc.toUpperCase() })) : null, i.bank ? i.bank.accountNumber.slice(-4) : null, i.bank?.ifsc.toUpperCase() ?? null,
           ],
         );
+        // Corrections to legal name, PAN and GSTIN are audit-logged (US-01.03). The values themselves are not copied into the log.
+        if (before) {
+          const changed = [before.legal_name !== i.legalName.trim() && 'legalName', before.pan_hash !== this.box.hash(pan) && 'pan', (before.gstin ?? null) !== (i.gstin?.toUpperCase() ?? null) && 'gstin'].filter(Boolean);
+          if (changed.length) await tx.query(`INSERT INTO rights_requests (user_id, kind, status, completed_at, detail) VALUES (app.current_user_id(), 'CORRECTION', 'DONE', now(), $1::jsonb)`, [JSON.stringify({ workspaceId: wsId, fields: changed })]);
+        }
       })
       .catch(mapDbError);
   }
