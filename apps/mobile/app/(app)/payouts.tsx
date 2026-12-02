@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { serverMessage, type BandMember, type GigPayouts, type PayoutLine, type SplitMode } from '../../src/invoicing/api';
+import { readPastedPayment } from '../../src/invoicing/upi-paste';
 import { payoutRow, runLine, SPLIT_MODES } from '../../src/invoicing/viewmodel';
 import { colors, radius, space } from '../../src/theme';
 import { Button, Chips, ErrorText, Field, Muted, Title } from '../../src/ui/kit';
@@ -21,6 +22,9 @@ export default function PayoutsScreen() {
   const [open, setOpen] = useState<string | null>(null);
   const [utr, setUtr] = useState('');
   const [amount, setAmount] = useState('');
+  const [pasted, setPasted] = useState('');
+  const [pasteNotes, setPasteNotes] = useState<string[]>([]);
+  const [paidOn, setPaidOn] = useState(todayIST());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -91,13 +95,22 @@ export default function PayoutsScreen() {
                   <Field label="Their UPI address" autoCapitalize="none" placeholder="name@bank" defaultValue={members.find((m) => m.userId === l.userId)?.upiVpa ?? ''}
                     onEndEditing={(e) => void act(() => invoicing.saveBandMember(workspaceId, l.userId, { upiVpa: e.nativeEvent.text.trim() || null }), 'That does not look like a UPI address.')} />
                 )}
-                <Button title="I paid this: record the UTR" secondary onPress={() => { setOpen(open === l.lineId ? null : l.lineId); setUtr(''); setAmount(''); }} />
+                <Button title="I paid this: record the UTR" secondary onPress={() => { setOpen(open === l.lineId ? null : l.lineId); setUtr(''); setAmount(''); setPasted(''); setPasteNotes([]); setPaidOn(todayIST()); }} />
                 {open === l.lineId ? (
                   <>
+                    <Field label="Paste the payment details (optional)" placeholder="Copy the details from your UPI app or the bank SMS" multiline value={pasted}
+                      onChangeText={(v) => {
+                        setPasted(v);
+                        if (v.trim().length < 10) { setPasteNotes([]); return; }
+                        const r = readPastedPayment(v, l.remainingPaise, todayIST());
+                        setPasteNotes(r.warnings);
+                        if (r.usable) { if (r.utr) setUtr(r.utr); if (r.amountRupees) setAmount(r.amountRupees); setPaidOn(r.paidOn ?? todayIST()); }
+                      }} />
+                    {pasteNotes.map((n) => <Muted key={n}>{n}</Muted>)}
                     <Field label="UTR from your payment app" autoCapitalize="characters" value={utr} onChangeText={setUtr} />
                     <Field label="Amount paid (leave empty for all that is left)" keyboardType="numeric" value={amount} onChangeText={setAmount} />
                     <Button title="Save payment" busy={busy} disabled={utr.trim().length < 6}
-                      onPress={() => act(async () => { await invoicing.payBandLine(l.lineId, { utr: utr.trim(), paidOn: todayIST(), ...(amount ? { amountPaise: rupeesToPaise(amount) } : {}) }); setOpen(null); }, 'Could not record the payment.')} />
+                      onPress={() => act(async () => { await invoicing.payBandLine(l.lineId, { utr: utr.trim(), paidOn, ...(amount ? { amountPaise: rupeesToPaise(amount) } : {}) }); setOpen(null); }, 'Could not record the payment.')} />
                   </>
                 ) : null}
               </>

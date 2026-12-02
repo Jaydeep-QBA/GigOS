@@ -24,6 +24,7 @@ import { Metrics } from './ops/metrics.js';
 import { withPrivacyNotice } from './privacy/notice.js';
 import { SubService } from './subs/service.js';
 import { UserMessenger } from './notify/direct.js';
+import { IngestService } from './ingest/service.js';
 import { AviationStackProvider } from './flights/provider.js';
 import { FlightWatcher } from './flights/watcher.js';
 import { RazorpayLinks } from './invoicing/payment-link.js';
@@ -77,6 +78,7 @@ const subService = new SubService(db, consoleWhatsApp, process.env['PUBLIC_BASE_
 const credits = new CreditService(db, evidenceStore, otp, { email: thirdPartyEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000');
 const gigRepo = new GigRepo(db);
 const financeRepo = new FinanceRepo(db, evidenceStore);
+const ingest = new IngestService(db, gigRepo, new DaySheetRepo(db));
 const insights = new InsightsService(db, (u, g) => financeRepo.pnl(u, g));
 const contracts = new ContractService(db, evidenceStore, otp, gigRepo, { email: thirdPartyEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret');
 const receipts = new ReceiptRepo(db, (ids) => new ReceiptFallback(db, thirdPartyEmail).run(ids));
@@ -90,6 +92,8 @@ const app = buildServer({
     // Always stored and hashed; whether the AI reads it now or a person does depends on the plan's monthly cap (US-00.13).
     const route = await planService.routeDocument(job.workspaceId, job.sha256Hex);
     console.log('enqueue', job.messageId, job.sha256Hex.slice(0, 12), route);
+    // The raw message is already stored and hashed. What the reader makes of it waits for approval; a failure here must not make Meta resend.
+    if (job.message) await ingest.handle(job.workspaceId, job.message).catch((e) => console.error('ingest', e));
   },
   auth: {
     otp,
@@ -108,6 +112,7 @@ const app = buildServer({
   agency: { agency: new AgencyService(db, gigRepo), tokens },
   advance: { riders: new RiderService(db, evidenceStore), advance: new AdvanceService(db, evidenceStore, otp, gigRepo, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret'), inbox: new ReviewInbox(db, evidenceStore), tokens },
   subs: { subs: subService, tokens },
+  ingest: { ingest, tokens },
   plans: { plans: planService, tokens },
   sync: { sync: new SyncService(db, gigRepo, new DaySheetRepo(db)), tokens },
   ops: { metrics: new Metrics(), db, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },

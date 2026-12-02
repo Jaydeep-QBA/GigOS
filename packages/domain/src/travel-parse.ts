@@ -59,7 +59,7 @@ function findDates(text: string, today: string): DateTok[] {
   const out: DateTok[] = [];
   const mon = '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*';
   const patterns: { re: RegExp; read(m: RegExpExecArray): [number, number, number | null] }[] = [
-    { re: new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+${mon}\\.?(?:,?[\\s-]+(\\d{4}|\\d{2})(?![\\d:]))?`, 'gi'), read: (m) => [Number(m[1]), MONTHS[m[2]!.toLowerCase()]!, m[3] ? fullYear(Number(m[3])) : null] },
+    { re: new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+${mon}\\.?(?:,?\\s+(\\d{4})(?![\\d:])|-(\\d{4}|\\d{2})(?![\\d:]))?`, 'gi'), read: (m) => { const y = m[3] ?? m[4]; return [Number(m[1]), MONTHS[m[2]!.toLowerCase()]!, y ? fullYear(Number(y)) : null]; } },
     { re: new RegExp(`\\b${mon}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi'), read: (m) => [Number(m[2]), MONTHS[m[1]!.toLowerCase()]!, Number(m[3])] },
     { re: /\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})\b/g, read: (m) => [Number(m[1]), Number(m[2]), fullYear(Number(m[3]))] },
   ];
@@ -74,6 +74,21 @@ function findDates(text: string, today: string): DateTok[] {
   // "20 Feb 2027" can also be matched by the day-first and the numeric patterns' overlaps: keep one per position.
   const seen = new Set<number>();
   return out.sort((a, b) => a.index - b.index).filter((t) => (seen.has(t.index) ? false : (seen.add(t.index), true)));
+}
+
+/** Dates written in a message, as IST business dates, in the order they appear. A date with no year takes the next one. */
+export function datesInText(text: string, today: string): { index: number; date: string }[] {
+  return findDates(text, today);
+}
+
+/** Airport codes for Indian and common foreign cities named in a message, in the order they appear. */
+export function citiesInText(text: string): string[] {
+  const hits: { at: number; code: string }[] = [];
+  for (const [re, code] of CITIES) {
+    const m = re.exec(text);
+    if (m) hits.push({ at: m.index, code });
+  }
+  return hits.sort((a, b) => a.at - b.at).map((h) => h.code);
 }
 
 function findTimes(text: string): TimeTok[] {

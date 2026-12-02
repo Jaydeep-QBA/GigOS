@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import { sha256Hex, type EvidenceRepo, type EvidenceStore, KeyConflictError } from './evidence.js';
-import { parseStatuses, parseWebhook, verifyMetaSignature, type WaStatus } from './whatsapp.js';
+import { parseStatuses, parseWebhook, verifyMetaSignature, type InboundMessage, type WaStatus } from './whatsapp.js';
 import { registerAuthRoutes, type AuthDeps } from './auth/routes.js';
 import { registerGigRoutes, type GigDeps } from './gigs/routes.js';
 import { registerEconRoutes, type EconDeps } from './finance/econ-routes.js';
@@ -13,6 +13,7 @@ import { registerOpsRoutes, type OpsDeps } from './ops/metrics.js';
 import { registerNoticeRoutes } from './privacy/notice.js';
 import { registerPlanRoutes, type PlanDeps } from './plans/routes.js';
 import { registerSubRoutes, type SubDeps } from './subs/routes.js';
+import { registerIngestRoutes, type IngestDeps } from './ingest/routes.js';
 import { registerFinanceRoutes, type FinanceDeps } from './finance/routes.js';
 import { registerInvoicingRoutes, type InvoicingDeps } from './invoicing/routes.js';
 import { registerContractRoutes, type ContractDeps } from './contracts/routes.js';
@@ -31,7 +32,7 @@ export interface ServerDeps {
   /** Resolves which workspace an inbound sender's phone belongs to. Unknown senders get a sign-up reply (US-02.01 AC-3). */
   resolveWorkspace(waId: string): Promise<string | null>;
   /** Hand a stored artifact to the async pipeline (media download → STT → extraction). */
-  enqueue(job: { artifactKey: string; sha256Hex: string; messageId: string; workspaceId: string }): Promise<void>;
+  enqueue(job: { artifactKey: string; sha256Hex: string; messageId: string; workspaceId: string; message?: InboundMessage }): Promise<void>;
   now?: () => Date;
   region?: string;
   /** Phone-OTP sign-in, sign-up and DPDP consent routes (EP-00, EP-01). */
@@ -61,6 +62,7 @@ export interface ServerDeps {
   /** Show-day drift and the Safe-Gig toolkit (US-04.09, 04.10). */
   showDay?: ShowDayDeps;
   subs?: SubDeps;
+  ingest?: IngestDeps;
   plans?: PlanDeps;
   ops?: OpsDeps;
   sync?: SyncDeps;
@@ -111,6 +113,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   if (deps.advance) registerAdvanceRoutes(app, deps.advance);
   if (deps.showDay) registerShowDayRoutes(app, deps.showDay);
   if (deps.subs) registerSubRoutes(app, deps.subs);
+  if (deps.ingest) registerIngestRoutes(app, deps.ingest);
   if (deps.plans) registerPlanRoutes(app, deps.plans);
   registerNoticeRoutes(app, deps.privacyContact ?? null);
 
@@ -170,7 +173,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
         serverRegion: region,
       });
       if (!isNew) continue; // duplicate delivery (Meta retries): idempotent
-      await deps.enqueue({ artifactKey: key, sha256Hex: digest, messageId: m.id, workspaceId });
+      await deps.enqueue({ artifactKey: key, sha256Hex: digest, messageId: m.id, workspaceId, message: m });
       created++;
     }
     return reply.code(200).send({ received: messages.length, created, statuses: statuses.length });
