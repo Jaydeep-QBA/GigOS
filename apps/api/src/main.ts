@@ -12,6 +12,7 @@ import { InvoiceService } from './invoicing/service.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
 import { RazorpayLinks } from './invoicing/payment-link.js';
+import { ContractService } from './contracts/service.js';
 import { CreditService } from './credits/service.js';
 import { PrivacyService } from './privacy/service.js';
 import { ReceiptFallback } from './notify/fallback.js';
@@ -53,6 +54,8 @@ const otp = new OtpService(
   { secret: process.env['OTP_SECRET'] ?? 'dev-otp-secret' },
 );
 const credits = new CreditService(db, evidenceStore, otp, { email: consoleEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000');
+const gigRepo = new GigRepo(db);
+const contracts = new ContractService(db, evidenceStore, otp, gigRepo, { email: consoleEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret');
 const receipts = new ReceiptRepo(db, (ids) => new ReceiptFallback(db, consoleEmail).run(ids));
 const app = buildServer({
   onStatuses: (s) => receipts.apply(s),
@@ -72,6 +75,7 @@ const app = buildServer({
   workspaces: { workspaces: new WorkspaceRepo(db), lineup: new LineupRepo(db), tokens },
   finance: { finance: new FinanceRepo(db, evidenceStore), tokens },
   credits: { credits, tokens },
+  contracts: { contracts, tokens },
   privacy: { privacy, tokens, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
   invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_KEY_ID'] && process.env['RAZORPAY_KEY_SECRET'] ? { paymentLinks: new RazorpayLinks(process.env['RAZORPAY_KEY_ID'], process.env['RAZORPAY_KEY_SECRET']) } : {}), ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
 });

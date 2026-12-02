@@ -17,3 +17,4 @@ export * from './odr.js';
 export * from './tds26as.js';
 export * from './notice43b.js';
 export * from './bsa.js';
+export * from './contract.js';

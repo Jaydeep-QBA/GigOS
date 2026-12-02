@@ -3,11 +3,13 @@ import type { Delivery, EvidenceCheck, EvidenceFilter, EvidenceItem, GatewayEven
 import type { TdsImportResult, TdsLedger } from './tds-types';
 
 export type * from './tds-types';
+import type { Contract, ContractClauses, ContractDoc } from './contracts-types';
 import type { CreditSheet, CreditSheetInput, DiscographyItem } from './credits-types';
 import type { PrivacyState } from './privacy-types';
 export type * from './notice-types';
 export type * from './privacy-types';
 export type * from './credits-types';
+export type * from './contracts-types';
 
 export type GstStatus = 'UNREGISTERED' | 'REGULAR' | 'COMPOSITION';
 
@@ -367,6 +369,14 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     verifyEvidence: (ws: string, id: string) => call<EvidenceCheck>('POST', `/workspaces/${ws}/evidence/${id}/verify`, {}),
     tdsCsv,
     myData,
+    contracts: (gigId: string) => call<{ contracts: Contract[] }>('GET', `/gigs/${gigId}/contracts`).then((r) => r.contracts),
+    createContract: (gigId: string, c: Partial<ContractClauses> = {}) => call<{ contract: Contract }>('POST', `/gigs/${gigId}/contracts`, c).then((r) => r.contract),
+    updateContract: (id: string, c: Partial<ContractClauses>) => call<{ contract: Contract }>('PUT', `/contracts/${id}`, c).then((r) => r.contract),
+    contractPreview: (id: string) => call<{ doc: ContractDoc }>('GET', `/contracts/${id}/preview`).then((r) => r.doc),
+    sendContract: (id: string, channel: 'WHATSAPP' | 'EMAIL') => call<{ status: string; expiresAt: string }>('POST', `/contracts/${id}/send`, { channel }),
+    cancelContract: (id: string) => call<{ contract: Contract }>('POST', `/contracts/${id}/cancel`, {}).then((r) => r.contract),
+    contractPdf: (id: string) => download(`/contracts/${id}/pdf`, 'agreement.pdf'),
+    contractAudit: (id: string) => download(`/contracts/${id}/audit`, 'agreement-audit.json'),
     creditSheets: (gigId: string) => call<{ sheets: CreditSheet[] }>('GET', `/gigs/${gigId}/credit-sheets`).then((r) => r.sheets),
     addCreditTrack: (gigId: string, b: CreditSheetInput) => call<{ sheet: CreditSheet }>('POST', `/gigs/${gigId}/credit-sheets`, b).then((r) => r.sheet),
     saveCreditSheet: (id: string, b: CreditSheetInput) => call<{ sheet: CreditSheet }>('PUT', `/credit-sheets/${id}`, b).then((r) => r.sheet),

@@ -1,5 +1,5 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary, GatewayEvent, PrivacyState, CreditSheet, DiscographyItem } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary, GatewayEvent, PrivacyState, CreditSheet, DiscographyItem, Contract } from './api';
 import type { Delivery } from './notice-types';
 
 export interface OdrView {
@@ -553,4 +553,60 @@ export function discographyView(items: DiscographyItem[]): { id: string; title: 
     title: `${i.trackTitle}: ${i.role}`,
     sub: [formatDateIN(i.sessionDate), i.producerName && `Producer ${i.producerName}`, i.label, RIGHTS_LABEL[i.rightsType] + (i.publishingPct ? ` (${i.publishingPct}%)` : '')].filter(Boolean).join(' · '),
   }));
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Contracts and e-sign
+// ---------------------------------------------------------------------------------------------------------
+
+const CONTRACT_STATUS: Record<Contract['status'], string> = {
+  DRAFT: 'Draft',
+  SENT: 'Waiting for the client to sign',
+  SIGNED: 'Signed',
+  DECLINED: 'The client asked for changes',
+  CANCELLED: 'Cancelled',
+};
+
+export interface ContractView {
+  title: string;
+  status: string;
+  tone: 'ok' | 'warn' | 'plain';
+  canEdit: boolean;
+  canSend: boolean;
+  canCancel: boolean;
+  canStartAgain: boolean;
+  schedule: string[];
+  money: string;
+  notes: string[];
+  advance: string | null;
+}
+
+/** What the artist sees and can do with a contract (US-09.05). */
+export function contractView(c: Contract): ContractView {
+  const open = c.status === 'DRAFT';
+  const tiers = c.clauses.cancellation;
+  const schedule = tiers.map((t, i) => {
+    const prev = tiers[i - 1];
+    const when = i === 0 ? `${t.minDaysBefore} or more days before` : t.minDaysBefore === 0 ? `Fewer than ${prev!.minDaysBefore} days before` : `${t.minDaysBefore} to ${prev!.minDaysBefore - 1} days before`;
+    return `${when}: ${t.feePercent}%`;
+  });
+  const adv = Math.round((c.feePaise * c.clauses.advancePercent) / 100);
+  const notes: string[] = [];
+  if (c.status === 'DECLINED' && c.declineComment) notes.push(`${c.clientName ?? 'The client'} says: ${c.declineComment}`);
+  if (c.status === 'SIGNED') notes.push(`Signed by ${c.signerName ?? 'the client'} on ${formatDateIN((c.signedAt ?? '').slice(0, 10))}. The gig is confirmed.`);
+  if (c.gigNote) notes.push(c.gigNote);
+  if (c.status === 'SENT') notes.push('The wording is locked while it is with the client.');
+  return {
+    title: `${c.kind === 'STUDIO_SESSION' ? 'Session musician agreement' : 'Performance agreement'}${c.version > 1 ? ` (version ${c.version})` : ''}`,
+    status: CONTRACT_STATUS[c.status],
+    tone: c.status === 'SIGNED' ? 'ok' : c.status === 'DECLINED' ? 'warn' : 'plain',
+    canEdit: open,
+    canSend: (open || c.status === 'SENT') && !!c.signerPhone,
+    canCancel: c.status === 'DRAFT' || c.status === 'SENT' || c.status === 'DECLINED',
+    canStartAgain: c.status === 'DECLINED' || c.status === 'CANCELLED',
+    schedule,
+    money: `Fee ${formatINR(c.feePaise)}. Advance ${c.clauses.advancePercent}% (${formatINR(adv)}), balance ${c.clauses.balanceDueDays === 0 ? 'on the day' : `within ${c.clauses.balanceDueDays} days after`}.`,
+    notes,
+    advance: c.advanceInvoice ? `Make the advance invoice: ${c.advanceInvoice.percent}% (${formatINR(c.advanceInvoice.amountPaise)})` : null,
+  };
 }
