@@ -13,6 +13,7 @@ import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
 import { RazorpayLinks } from './invoicing/payment-link.js';
 import { ContractService } from './contracts/service.js';
+import { InsightsService } from './insights/service.js';
 import { CreditService } from './credits/service.js';
 import { PrivacyService } from './privacy/service.js';
 import { ReceiptFallback } from './notify/fallback.js';
@@ -55,6 +56,8 @@ const otp = new OtpService(
 );
 const credits = new CreditService(db, evidenceStore, otp, { email: consoleEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000');
 const gigRepo = new GigRepo(db);
+const financeRepo = new FinanceRepo(db, evidenceStore);
+const insights = new InsightsService(db, (u, g) => financeRepo.pnl(u, g));
 const contracts = new ContractService(db, evidenceStore, otp, gigRepo, { email: consoleEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret');
 const receipts = new ReceiptRepo(db, (ids) => new ReceiptFallback(db, consoleEmail).run(ids));
 const app = buildServer({
@@ -76,6 +79,7 @@ const app = buildServer({
   finance: { finance: new FinanceRepo(db, evidenceStore), tokens },
   credits: { credits, tokens },
   contracts: { contracts, tokens },
+  insights: { insights, tokens },
   privacy: { privacy, tokens, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
   invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_KEY_ID'] && process.env['RAZORPAY_KEY_SECRET'] ? { paymentLinks: new RazorpayLinks(process.env['RAZORPAY_KEY_ID'], process.env['RAZORPAY_KEY_SECRET']) } : {}), ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
 });

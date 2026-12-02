@@ -3,6 +3,7 @@ import type { Delivery, EvidenceCheck, EvidenceFilter, EvidenceItem, GatewayEven
 import type { TdsImportResult, TdsLedger } from './tds-types';
 
 export type * from './tds-types';
+import type { Cashflow, ClientSpeed, LoadSpan, Snapshot } from './insights-types';
 import type { Contract, ContractClauses, ContractDoc } from './contracts-types';
 import type { CreditSheet, CreditSheetInput, DiscographyItem } from './credits-types';
 import type { PrivacyState } from './privacy-types';
@@ -10,6 +11,7 @@ export type * from './notice-types';
 export type * from './privacy-types';
 export type * from './credits-types';
 export type * from './contracts-types';
+export type * from './insights-types';
 
 export type GstStatus = 'UNREGISTERED' | 'REGULAR' | 'COMPOSITION';
 
@@ -369,6 +371,13 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     verifyEvidence: (ws: string, id: string) => call<EvidenceCheck>('POST', `/workspaces/${ws}/evidence/${id}/verify`, {}),
     tdsCsv,
     myData,
+    snapshot: (ws: string) => call<Snapshot>('GET', `/workspaces/${ws}/snapshot`),
+    cashflow: (ws: string, threshold?: number) => call<Cashflow>('GET', `/workspaces/${ws}/cashflow${threshold != null ? `?threshold=${threshold}` : ''}`),
+    clientSpeed: (ws: string) => call<ClientSpeed>('GET', `/workspaces/${ws}/client-speed`),
+    advancePrompt: (gigId: string) => call<{ show: boolean; text: string | null; avgDays: number | null }>('GET', `/gigs/${gigId}/advance-prompt`),
+    loadWarning: (gigId: string) => call<{ warning: LoadSpan | null }>('GET', `/gigs/${gigId}/load-warning`).then((r) => r.warning),
+    scheduleLoad: (from: string, to: string) => call<{ spans: LoadSpan[] }>('GET', `/me/schedule-load?from=${from}&to=${to}`).then((r) => r.spans),
+    tallyXml: (ws: string, from: string, to: string) => download(`/workspaces/${ws}/tally.xml?from=${from}&to=${to}`, 'tally.xml'),
     contracts: (gigId: string) => call<{ contracts: Contract[] }>('GET', `/gigs/${gigId}/contracts`).then((r) => r.contracts),
     createContract: (gigId: string, c: Partial<ContractClauses> = {}) => call<{ contract: Contract }>('POST', `/gigs/${gigId}/contracts`, c).then((r) => r.contract),
     updateContract: (id: string, c: Partial<ContractClauses>) => call<{ contract: Contract }>('PUT', `/contracts/${id}`, c).then((r) => r.contract),

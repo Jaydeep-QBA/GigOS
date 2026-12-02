@@ -1,5 +1,5 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary, GatewayEvent, PrivacyState, CreditSheet, DiscographyItem, Contract } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary, GatewayEvent, PrivacyState, CreditSheet, DiscographyItem, Contract, Snapshot, Cashflow, ClientSpeed, LoadSpan } from './api';
 import type { Delivery } from './notice-types';
 
 export interface OdrView {
@@ -610,3 +610,56 @@ export function contractView(c: Contract): ContractView {
     advance: c.advanceInvoice ? `Make the advance invoice: ${c.advanceInvoice.percent}% (${formatINR(c.advanceInvoice.amountPaise)})` : null,
   };
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Home tiles, cash flow, payment speed, schedule load
+// ---------------------------------------------------------------------------------------------------------
+
+export interface Tile {
+  key: 'pipeline' | 'holds' | 'unbilled' | 'overdue';
+  title: string;
+  big: string;
+  lines: string[];
+  tone: 'ok' | 'warn' | 'plain';
+}
+
+/** The four tiles, in the order they appear on the home screen (US-11.01). Crew get none: money stays hidden. */
+export function snapshotTiles(s: Snapshot): Tile[] {
+  if (!s.money || !s.pipeline || !s.holds || !s.unbilled || !s.overdue) return [];
+  const p = s.pipeline;
+  const change = p.changePercent === null ? 'New this month' : `${p.changePercent >= 0 ? '+' : ''}${p.changePercent}% on the last 30 days`;
+  return [
+    { key: 'pipeline', title: 'Next 30 days, confirmed', big: formatINR(p.grossPaise), lines: [`${p.count} gig${p.count === 1 ? '' : 's'}`, `About ${formatINR(p.netEstimatePaise)} after costs`, change], tone: 'ok' },
+    {
+      key: 'holds', title: 'Dates on hold', big: String(s.holds.count),
+      lines: [formatINR(s.holds.valuePaise), s.holds.soonestExpiry ? `First hold ends ${formatDateIN(s.holds.soonestExpiry)}` : 'No time limit set'], tone: s.holds.count ? 'warn' : 'plain',
+    },
+    { key: 'unbilled', title: 'Expenses not yet billed', big: formatINR(s.unbilled.totalPaise), lines: [`${s.unbilled.count} approved expense${s.unbilled.count === 1 ? '' : 's'}`], tone: s.unbilled.count ? 'warn' : 'plain' },
+    {
+      key: 'overdue', title: 'Overdue MSME invoices', big: String(s.overdue.count),
+      lines: [`${formatINR(s.overdue.principalPaise)} owed`, `Interest so far ${formatINR(s.overdue.interestPaise)}`], tone: s.overdue.count ? 'warn' : 'plain',
+    },
+  ];
+}
+
+export function cashflowRows(c: Cashflow): { days: number; lines: string[] }[] {
+  return c.horizons.map((h) => ({
+    days: h.days,
+    lines: [
+      `Confirmed to come: ${formatINR(h.confirmedPipelinePaise)}`,
+      `Invoiced, due: ${formatINR(h.invoicedReceivablesPaise)}`,
+      `Overdue over 15 days: ${formatINR(h.overdueOver15Paise)}`,
+      `Past the 45-day limit: ${formatINR(h.overdueMsmeBreachPaise)}`,
+      `Cash received: ${formatINR(h.realizedCashPaise)}`,
+    ],
+  }));
+}
+
+const CATEGORY_WORDS: Record<string, string> = { CORPORATE: 'Corporate', WEDDING: 'Wedding', FESTIVAL: 'Festival', CLUB: 'Club', COLLEGE: 'College', STUDIO_SESSION: 'Studio', TEACHING: 'Teaching', OTHER: 'Other' };
+export const yieldLines = (c: Cashflow): string[] => c.yieldByCategory.map((y) => `${CATEGORY_WORDS[y.category] ?? y.category}: ${formatINR(y.netPerGigPaise)} a gig after costs (${y.marginPercent}% of the fee, ${y.gigs} gig${y.gigs === 1 ? '' : 's'})`);
+export const troughLines = (c: Cashflow): string[] => c.weeks.filter((w) => w.trough).map((w) => `Week of ${formatDateIN(w.start)}: only ${formatINR(w.inflowPaise)} expected`);
+
+export const speedLines = (s: ClientSpeed): string[] =>
+  s.clients.map((c) => `${c.name}: ${c.avgDays === null ? 'no paid invoices yet' : `pays in ${c.avgDays} days${c.avgDays > s.thresholdDays ? ', ask for an advance' : ''}`}`);
+
+export const loadLine = (w: LoadSpan | null): string | null => (w ? `Heavy stretch: ${w.days} show days in a row from ${formatDateIN(w.from)} to ${formatDateIN(w.to)}, with no rest day.` : null);

@@ -118,6 +118,9 @@ export default function CalendarScreen() {
         <Pressable onPress={() => router.push('/add-gig')} accessibilityRole="button" style={s.add}>
           <Text style={s.addText}>+ Add gig</Text>
         </Pressable>
+        <Pressable onPress={() => router.push('/insights')} accessibilityRole="button" style={s.add}>
+          <Text style={s.addText}>At a glance</Text>
+        </Pressable>
       </View>
 
       {offline ? <Text style={s.offline}>Offline — showing your last loaded calendar</Text> : null}

@@ -18,3 +18,5 @@ export * from './tds26as.js';
 export * from './notice43b.js';
 export * from './bsa.js';
 export * from './contract.js';
+export * from './insights.js';
+export * from './tally.js';

@@ -8,6 +8,7 @@ import { registerFinanceRoutes, type FinanceDeps } from './finance/routes.js';
 import { registerInvoicingRoutes, type InvoicingDeps } from './invoicing/routes.js';
 import { registerContractRoutes, type ContractDeps } from './contracts/routes.js';
 import { registerCreditRoutes, type CreditDeps } from './credits/routes.js';
+import { registerInsightRoutes, type InsightDeps } from './insights/routes.js';
 import { registerPrivacyRoutes, type PrivacyDeps } from './privacy/routes.js';
 import { registerDeviceRoutes, type DeviceDeps } from './notify/routes.js';
 import { registerWorkspaceRoutes, type WorkspaceDeps } from './workspaces/routes.js';
@@ -41,6 +42,8 @@ export interface ServerDeps {
   credits?: CreditDeps;
   /** Generated engagement contracts and the client's OTP e-sign (EP-09). */
   contracts?: ContractDeps;
+  /** Home tiles, cash flow, payment speed, schedule load, Tally export (EP-11). */
+  insights?: InsightDeps;
 }
 
 const safeEqual = (a: string, b: string) => {
@@ -78,6 +81,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   if (deps.privacy) registerPrivacyRoutes(app, deps.privacy);
   if (deps.credits) registerCreditRoutes(app, deps.credits);
   if (deps.contracts) registerContractRoutes(app, deps.contracts);
+  if (deps.insights) registerInsightRoutes(app, deps.insights);
 
   // Meta subscription handshake.
   app.get('/webhooks/whatsapp', async (req, reply) => {
