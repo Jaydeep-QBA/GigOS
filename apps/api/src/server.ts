@@ -14,6 +14,8 @@ import { registerNoticeRoutes } from './privacy/notice.js';
 import { registerPlanRoutes, type PlanDeps } from './plans/routes.js';
 import { registerSubRoutes, type SubDeps } from './subs/routes.js';
 import { registerIngestRoutes, type IngestDeps } from './ingest/routes.js';
+import { registerSesRoutes } from './email/routes.js';
+import type { SesWebhook } from './email/ses.js';
 import { registerFinanceRoutes, type FinanceDeps } from './finance/routes.js';
 import { registerInvoicingRoutes, type InvoicingDeps } from './invoicing/routes.js';
 import { registerContractRoutes, type ContractDeps } from './contracts/routes.js';
@@ -63,6 +65,8 @@ export interface ServerDeps {
   showDay?: ShowDayDeps;
   subs?: SubDeps;
   ingest?: IngestDeps;
+  /** Receives SES bounce and complaint notices from SNS. */
+  ses?: { ses: SesWebhook };
   plans?: PlanDeps;
   ops?: OpsDeps;
   sync?: SyncDeps;
@@ -114,6 +118,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   if (deps.showDay) registerShowDayRoutes(app, deps.showDay);
   if (deps.subs) registerSubRoutes(app, deps.subs);
   if (deps.ingest) registerIngestRoutes(app, deps.ingest);
+  if (deps.ses) registerSesRoutes(app, deps.ses);
   if (deps.plans) registerPlanRoutes(app, deps.plans);
   registerNoticeRoutes(app, deps.privacyContact ?? null);
 

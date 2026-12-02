@@ -25,6 +25,7 @@ import { withPrivacyNotice } from './privacy/notice.js';
 import { SubService } from './subs/service.js';
 import { UserMessenger } from './notify/direct.js';
 import { IngestService } from './ingest/service.js';
+import { SesWebhook, withSuppression } from './email/ses.js';
 import { formatDateIN, formatINR } from '@stageledger/domain';
 import type { PaidInfo } from './finance/band.js';
 import { AviationStackProvider } from './flights/provider.js';
@@ -64,7 +65,10 @@ const profiles = new TaxProfileRepo(db, box);
 
 const publicBase = process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000';
 // Email to people who may have no account (clients, promoters, producers) carries the link to the short privacy notice (US-01.07).
-const thirdPartyEmail = withPrivacyNotice(consoleEmail, publicBase);
+const opsMetrics = new Metrics();
+// Mail to an address that bounced for good or reported us as spam is never sent again (US-00.12).
+const suppressedEmail = withSuppression(consoleEmail, db, opsMetrics.email);
+const thirdPartyEmail = withPrivacyNotice(suppressedEmail, publicBase);
 const privacy = new PrivacyService(db, evidenceStore, { email: consoleEmail, whatsapp: consoleWhatsApp });
 setInterval(() => void privacy.runDueErasures().then(() => privacy.purgeAudit()).catch((e) => console.error('erasure run failed', e)), 15 * 60_000).unref();
 const otp = new OtpService(
@@ -124,7 +128,8 @@ const app = buildServer({
   ingest: { ingest, tokens },
   plans: { plans: planService, tokens },
   sync: { sync: new SyncService(db, gigRepo, new DaySheetRepo(db)), tokens },
-  ops: { metrics: new Metrics(), db, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
+  ses: { ses: new SesWebhook({ db, getCert: async (u) => (await fetch(u)).text(), confirm: async (u) => { await fetch(u); }, topicArns: (process.env['SES_TOPIC_ARNS'] ?? '').split(',').map((x) => x.trim()).filter(Boolean), counters: opsMetrics.email }) },
+  ops: { metrics: opsMetrics, db, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
   privacyContact: process.env['PRIVACY_CONTACT_EMAIL'] ?? null,
   showDay: { drift: new DriftService(db, gigRepo), safety: new SafetyService(db, evidenceStore), tokens },
   privacy: { privacy, tokens, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
