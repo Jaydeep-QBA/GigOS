@@ -1,5 +1,5 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary, GatewayEvent, PrivacyState } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary, GatewayEvent, PrivacyState, CreditSheet, DiscographyItem } from './api';
 import type { Delivery } from './notice-types';
 
 export interface OdrView {
@@ -499,4 +499,58 @@ export function privacyView(p: PrivacyState): PrivacyView {
     nominee: p.nominee ? `${p.nominee.name} (${p.nominee.relationship}), ${p.nominee.phone}` : null,
     history: p.requests.map((r) => ({ id: r.id, line: `${formatDateIN(r.at.slice(0, 10))} · ${RIGHTS_WORDS[r.kind] ?? r.kind} · ${RIGHTS_STATUS_WORDS[r.status] ?? r.status}` })),
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Studio session credits and the discography
+// ---------------------------------------------------------------------------------------------------------
+
+const SHEET_STATUS: Record<CreditSheet['status'], string> = {
+  DRAFT: 'Draft',
+  AWAITING_PRODUCER: 'Waiting for the producer to co-sign',
+  CO_SIGNED: 'Co-signed',
+  DISPUTED: 'The producer asked for changes',
+  SUPERSEDED: 'Replaced by a newer version',
+};
+export const RIGHTS_LABEL = { WORK_FOR_HIRE: 'Work for hire (credit required)', PERFORMER_ROYALTY_RETAINED: 'Performer royalty retained' } as const;
+
+export interface CreditSheetView {
+  title: string;
+  status: string;
+  tone: 'ok' | 'warn' | 'plain';
+  canEdit: boolean;
+  canAsk: boolean;
+  canRevise: boolean;
+  note: string | null;
+  people: string[];
+  missing: string[];
+}
+
+/** What the artist sees and can do with one credit sheet (US-10.01, 10.02). */
+export function creditSheetView(s: CreditSheet): CreditSheetView {
+  const missing: string[] = [];
+  if (!s.producerName) missing.push('the producer’s name');
+  if (!s.producerPhone) missing.push('the producer’s mobile number');
+  if (!s.lines.length) missing.push('at least one musician');
+  const open = s.status === 'DRAFT' || s.status === 'DISPUTED';
+  return {
+    title: `${s.trackTitle}${s.version > 1 ? ` (version ${s.version})` : ''}`,
+    status: SHEET_STATUS[s.status],
+    tone: s.status === 'CO_SIGNED' ? 'ok' : s.status === 'DISPUTED' ? 'warn' : 'plain',
+    canEdit: open,
+    canAsk: open && missing.length === 0,
+    canRevise: s.status === 'CO_SIGNED',
+    note: s.status === 'DISPUTED' && s.disputeComment ? `${s.producerName ?? 'The producer'} says: ${s.disputeComment}` : s.status === 'CO_SIGNED' && s.cosignedAt ? `Co-signed by ${s.signerName ?? 'the producer'} on ${formatDateIN(s.cosignedAt)}` : null,
+    people: s.lines.map((l) => `${l.legalName}: ${l.role}, ${RIGHTS_LABEL[l.rightsType]}${l.publishingPct ? `, ${l.publishingPct}% publishing` : ''}`),
+    missing,
+  };
+}
+
+/** One line per credit, newest session first. */
+export function discographyView(items: DiscographyItem[]): { id: string; title: string; sub: string }[] {
+  return items.map((i) => ({
+    id: `${i.sheetId}:${i.role}`,
+    title: `${i.trackTitle}: ${i.role}`,
+    sub: [formatDateIN(i.sessionDate), i.producerName && `Producer ${i.producerName}`, i.label, RIGHTS_LABEL[i.rightsType] + (i.publishingPct ? ` (${i.publishingPct}%)` : '')].filter(Boolean).join(' · '),
+  }));
 }

@@ -118,12 +118,23 @@ export class DaySheetRepo {
       for (const c of pend) latestNew.set(c.field, c.newValue); // pend is oldest → newest, so the last write wins
       const pending = [...was.entries()].map(([field, v]) => ({ field: field as CriticalField, label: FIELD_LABEL[field as CriticalField], was: v.was, now: latestNew.get(field) ?? null }));
 
+      // A studio session carries one more job: lock the credit sheet before wrap (US-10.01 AC-2). Only people who can manage it see the reminder.
+      const timeline = buildTimeline(gig, travel);
+      if (row.can_manage && gig.category === 'STUDIO_SESSION') {
+        const n = await tx.query<{ open: number; total: number }>(`SELECT count(*) FILTER (WHERE status NOT IN ('CO_SIGNED', 'SUPERSEDED'))::int AS open, count(*)::int AS total FROM credit_sheets WHERE gig_id = $1`, [gigId]);
+        if ((n.rows[0]?.open ?? 0) > 0 || (n.rows[0]?.total ?? 0) === 0) {
+          const at = gig.setEndAt ?? gig.setStartAt ?? gig.loadInAt ?? new Date(`${gig.eventDate}T12:00:00+05:30`).toISOString();
+          timeline.push({ at, label: 'Lock the IPRS/ISAMRA session credit sheet before wrap', detail: 'Get the producer to co-sign', kind: 'LOGISTICS' });
+          timeline.sort((x, y) => Date.parse(x.at) - Date.parse(y.at));
+        }
+      }
+
       const sheet: DaySheet = {
         gig,
         viewerId: userId,
         canManage: row.can_manage,
         version: row.day_sheet_version,
-        timeline: buildTimeline(gig, travel),
+        timeline,
         curfew: curfewMeter(gig),
         travel,
         changes,

@@ -198,6 +198,7 @@ export default function DaySheetScreen() {
 
           {sheet.canManage && sheet.gig.workspaceType !== 'SOLO' ? <Button title="Manage lineup" onPress={() => router.push({ pathname: '/lineup', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
           {sheet.canManage ? <Button title="Create invoice" onPress={() => router.push({ pathname: '/invoice-new', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} /> : null}
+          {sheet.canManage && sheet.gig.category === 'STUDIO_SESSION' ? <Button title="Session credits" onPress={() => router.push({ pathname: '/credits', params: { gigId: sheet.gig.id } })} secondary /> : null}
           {sheet.canManage ? <Button title="Invoices & tax profile" onPress={() => router.push({ pathname: '/invoices', params: { workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
           {sheet.canManage ? <Button title="Edit times & details" onPress={() => router.push({ pathname: '/edit-times', params: { gigId: sheet.gig.id } })} secondary /> : null}
         </>

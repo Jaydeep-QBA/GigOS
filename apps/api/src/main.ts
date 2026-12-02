@@ -12,6 +12,7 @@ import { InvoiceService } from './invoicing/service.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
 import { RazorpayLinks } from './invoicing/payment-link.js';
+import { CreditService } from './credits/service.js';
 import { PrivacyService } from './privacy/service.js';
 import { ReceiptFallback } from './notify/fallback.js';
 import { ReceiptRepo } from './notify/receipts.js';
@@ -43,6 +44,15 @@ const profiles = new TaxProfileRepo(db, box);
 
 const privacy = new PrivacyService(db, evidenceStore, { email: consoleEmail, whatsapp: consoleWhatsApp });
 setInterval(() => void privacy.runDueErasures().then(() => privacy.purgeAudit()).catch((e) => console.error('erasure run failed', e)), 15 * 60_000).unref();
+const otp = new OtpService(
+  new MemoryOtpStore(),
+  {
+    whatsapp: async (phone, code) => (console.log(`[DEV OTP] ${phone}  code ${code}  (WhatsApp)`), 'sent'),
+    sms: async (phone, code) => (console.log(`[DEV OTP] ${phone}  code ${code}  (SMS)`), 'sent'),
+  },
+  { secret: process.env['OTP_SECRET'] ?? 'dev-otp-secret' },
+);
+const credits = new CreditService(db, evidenceStore, otp, { email: consoleEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000');
 const receipts = new ReceiptRepo(db, (ids) => new ReceiptFallback(db, consoleEmail).run(ids));
 const app = buildServer({
   onStatuses: (s) => receipts.apply(s),
@@ -52,14 +62,7 @@ const app = buildServer({
   resolveWorkspace: async () => devWorkspace,
   enqueue: async (job) => console.log('enqueue', job.messageId, job.sha256Hex.slice(0, 12)),
   auth: {
-    otp: new OtpService(
-      new MemoryOtpStore(),
-      {
-        whatsapp: async (phone, code) => (console.log(`[DEV OTP] ${phone}  code ${code}  (WhatsApp)`), 'sent'),
-        sms: async (phone, code) => (console.log(`[DEV OTP] ${phone}  code ${code}  (SMS)`), 'sent'),
-      },
-      { secret: process.env['OTP_SECRET'] ?? 'dev-otp-secret' },
-    ),
+    otp,
     tokens,
     users: new UserRepo(db),
     ipSecret: process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret',
@@ -68,6 +71,7 @@ const app = buildServer({
   devices: { db, tokens },
   workspaces: { workspaces: new WorkspaceRepo(db), lineup: new LineupRepo(db), tokens },
   finance: { finance: new FinanceRepo(db, evidenceStore), tokens },
+  credits: { credits, tokens },
   privacy: { privacy, tokens, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
   invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_KEY_ID'] && process.env['RAZORPAY_KEY_SECRET'] ? { paymentLinks: new RazorpayLinks(process.env['RAZORPAY_KEY_ID'], process.env['RAZORPAY_KEY_SECRET']) } : {}), ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
 });

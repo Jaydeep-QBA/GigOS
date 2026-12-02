@@ -173,6 +173,7 @@ export default function BandScreen() {
           ) : null}
         </>
       )}
+      <Button title="My discography" secondary onPress={() => router.push('/discography')} />
       <Button title="Privacy and my data" secondary onPress={() => router.push('/privacy')} />
     </ScrollView>
   );

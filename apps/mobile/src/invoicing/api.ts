@@ -3,9 +3,11 @@ import type { Delivery, EvidenceCheck, EvidenceFilter, EvidenceItem, GatewayEven
 import type { TdsImportResult, TdsLedger } from './tds-types';
 
 export type * from './tds-types';
+import type { CreditSheet, CreditSheetInput, DiscographyItem } from './credits-types';
 import type { PrivacyState } from './privacy-types';
 export type * from './notice-types';
 export type * from './privacy-types';
+export type * from './credits-types';
 
 export type GstStatus = 'UNREGISTERED' | 'REGULAR' | 'COMPOSITION';
 
@@ -288,12 +290,12 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     return { bytes: new Uint8Array(await (res as unknown as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer()), name: /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? '')?.[1] ?? "TDS-ledger.csv" };
   }
 
-  /** The person's own data as a ZIP, fetched with the sign-in token. */
-  async function myData(): Promise<{ bytes: Uint8Array; name: string }> {
+  /** Any file the server sends back, fetched with the sign-in token. */
+  async function download(path: string, fallbackName: string): Promise<{ bytes: Uint8Array; name: string }> {
     const token = await getToken();
     let res;
     try {
-      res = await f(`${baseUrl}/me/data-export`, { method: 'GET', headers: token ? { authorization: `Bearer ${token}` } : {} });
+      res = await f(`${baseUrl}${path}`, { method: 'GET', headers: token ? { authorization: `Bearer ${token}` } : {} });
     } catch {
       throw new ApiError('NETWORK');
     }
@@ -301,8 +303,9 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
       const json = (await res.json().catch(() => null)) as { error?: string } | null;
       throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
     }
-    return { bytes: new Uint8Array(await (res as unknown as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer()), name: /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'my-data.zip' };
+    return { bytes: new Uint8Array(await (res as unknown as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer()), name: /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName };
   }
+  const myData = () => download('/me/data-export', 'my-data.zip');
 
   /** GSTR-1 for one month or quarter: a ZIP of the papers and the portal file, or just the portal JSON. */
   async function gstr1File(ws: string, from: string, to: string, format: 'zip' | 'json'): Promise<{ bytes: Uint8Array; name: string }> {
@@ -364,6 +367,14 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     verifyEvidence: (ws: string, id: string) => call<EvidenceCheck>('POST', `/workspaces/${ws}/evidence/${id}/verify`, {}),
     tdsCsv,
     myData,
+    creditSheets: (gigId: string) => call<{ sheets: CreditSheet[] }>('GET', `/gigs/${gigId}/credit-sheets`).then((r) => r.sheets),
+    addCreditTrack: (gigId: string, b: CreditSheetInput) => call<{ sheet: CreditSheet }>('POST', `/gigs/${gigId}/credit-sheets`, b).then((r) => r.sheet),
+    saveCreditSheet: (id: string, b: CreditSheetInput) => call<{ sheet: CreditSheet }>('PUT', `/credit-sheets/${id}`, b).then((r) => r.sheet),
+    newCreditVersion: (id: string) => call<{ sheet: CreditSheet }>('POST', `/credit-sheets/${id}/new-version`, {}).then((r) => r.sheet),
+    requestCosign: (id: string, channel: 'WHATSAPP' | 'EMAIL') => call<{ status: string; expiresAt: string }>('POST', `/credit-sheets/${id}/request-cosign`, { channel }),
+    creditPdf: (id: string) => download(`/credit-sheets/${id}/pdf`, 'credits.pdf'),
+    discography: () => call<{ items: DiscographyItem[] }>('GET', '/me/discography').then((r) => r.items),
+    discographyCsv: () => download('/me/discography.csv', 'discography.csv'),
     privacy: () => call<PrivacyState>('GET', '/me/privacy'),
     setNominee: (n: { name: string; phone: string; relationship: string }) => call<void>('PUT', '/me/nominee', n),
     removeNominee: () => call<void>('DELETE', '/me/nominee'),

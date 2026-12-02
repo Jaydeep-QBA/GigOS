@@ -70,6 +70,8 @@ export default function AppLayout() {
       <Tabs.Screen name="notice" options={{ href: null, title: 'Payment reminder' }} />
       <Tabs.Screen name="evidence" options={{ href: null, title: 'Records for court' }} />
       <Tabs.Screen name="tds" options={{ href: null, title: 'TDS & 26AS' }} />
+      <Tabs.Screen name="credits" options={{ href: null, title: 'Session credits' }} />
+      <Tabs.Screen name="discography" options={{ href: null, title: 'My discography' }} />
       <Tabs.Screen name="privacy" options={{ href: null, title: 'Privacy and my data' }} />
       <Tabs.Screen name="gateway-events" options={{ href: null, title: 'Online payments to check' }} />
       <Tabs.Screen name="gstr1" options={{ href: null, title: 'GSTR-1 for my CA' }} />

@@ -54,7 +54,7 @@ export class BsaService {
       if (f.to) add("(e.ingested_at_utc AT TIME ZONE 'Asia/Kolkata')::date <= ?::date", f.to);
       const r = await tx.query<Row & { last: string | null }>(
         `SELECT x.*, (SELECT c.result FROM evidence_checks c WHERE c.artifact_id = x.id ORDER BY c.seq DESC LIMIT 1) AS last FROM (${ROWS} WHERE ${where.join(' AND ')}) x ORDER BY x.at DESC LIMIT 200`, params);
-      return { items: r.rows.map((x) => ({ id: x.id, kind: kindOf(x), sourceChannel: x.channel, contentType: x.type, sizeBytes: Number(x.size ?? 0), sha256: x.sha, receivedAt: x.at, receivedAtIst: `${formatDateIN(istDate(x.at))} ${formatTimeIST(x.at)} IST`, gigTitle: x.gig, worm: true, lastCheck: x.last as EvidenceListItem['lastCheck'] })) };
+      return { items: r.rows.map((x) => ({ id: x.id, kind: kindOf(x), sourceChannel: x.channel, contentType: x.type, sizeBytes: Number(x.size ?? 0), sha256: x.sha, receivedAt: x.at, receivedAtIst: `${formatDateIN(istDate(x.at))} ${formatTimeIST(x.at)}`, gigTitle: x.gig, worm: true, lastCheck: x.last as EvidenceListItem['lastCheck'] })) };
     }).catch(mapDbError);
   }
 
@@ -164,7 +164,7 @@ export async function renderCertificate(items: readonly BsaItem[], ctx: { genera
     }
     y -= gap;
   };
-  const when = `${formatDateIN(ctx.generatedAt)} ${formatTimeIST(ctx.generatedAt)} IST`;
+  const when = `${formatDateIN(ctx.generatedAt)} ${formatTimeIST(ctx.generatedAt)}`;
 
   newPage();
   para(bold, 'Certificate under section 63(4)(c) of the Bharatiya Sakshya Adhiniyam, 2023', 14, 4);
