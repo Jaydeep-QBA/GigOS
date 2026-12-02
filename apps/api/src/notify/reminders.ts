@@ -1,3 +1,4 @@
+import { liveLinkLine } from '../invoicing/payment-link.js';
 import { planReminders, reminderMessage, reminderTiming, todayIST, type ReminderStep } from '@stageledger/domain';
 import type { Db } from '../auth/users.js';
 import { normalizePhone } from '../auth/phone.js';
@@ -159,7 +160,7 @@ export class ReminderWorker {
     const m = reminderMessage({ step: row.step, supplierName: row.supplier ?? row.workspace, clientName: row.client, invoiceNumber: row.number, outstanding: Number(row.outstanding), dueDate: row.due, today, msmeEligible: row.msme });
     let result: SendResult;
     try {
-      result = channel === 'WHATSAPP' ? await this.whatsapp.sendTemplate(normalizePhone(row.phone!)!, m.template, m.params) : await this.email.send(row.email!, m.subject, m.body);
+      result = channel === 'WHATSAPP' ? await this.whatsapp.sendTemplate(normalizePhone(row.phone!)!, m.template, m.params) : await this.email.send(row.email!, m.subject, m.body + (await liveLinkLine(this.db, row.invoice_id, now)));
     } catch (e) {
       result = { ok: false, permanent: false, error: `worker error: ${(e as Error).message}` };
     }

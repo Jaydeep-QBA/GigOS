@@ -9,10 +9,11 @@ const RANK = { SENT: 0, DELIVERED: 1, READ: 2, FAILED: 0 } as const;
  * message that was already delivered. Unknown message ids (other traffic on the same number) are ignored.
  */
 export class ReceiptRepo {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db, private readonly onFailed?: (providerMessageIds: string[]) => Promise<unknown>) {}
 
   async apply(statuses: WaStatus[]): Promise<number> {
     let applied = 0;
+    const failed: string[] = [];
     for (const s of statuses) {
       const cur = await this.db.query<{ status: keyof typeof RANK; delivered_at: string | null; read_at: string | null }>(
         `SELECT status, delivered_at::text AS delivered_at, read_at::text AS read_at FROM wa_messages WHERE provider_message_id = $1`,
@@ -39,7 +40,9 @@ export class ReceiptRepo {
         [s.id, status, deliveredAt, readAt, status === 'FAILED' ? failure : null],
       );
       applied++;
+      if (status === 'FAILED') failed.push(s.id);
     }
+    if (failed.length && this.onFailed) await this.onFailed(failed).catch(() => undefined);
     return applied;
   }
 }

@@ -4,6 +4,8 @@ export interface Delivery {
   deliveredAt: string | null;
   readAt: string | null;
   failure: string | null;
+  /** The same message sent by email after WhatsApp could not deliver it. */
+  fallback: 'SENT' | 'FAILED' | null;
 }
 
 export interface SendNowState {
@@ -17,7 +19,17 @@ export interface PaymentLinkState {
   available: boolean;
   reason: string | null;
   link: { url: string; amountPaise: number; expiresAt: string; status: 'ACTIVE' | 'PAID' | 'CANCELLED' | 'EXPIRED'; stale: boolean } | null;
+  fee: { percent: string; feePaise: number; youReceivePaise: number; note: string } | null;
   shareText: string | null;
+}
+
+export interface UpiState {
+  available: boolean;
+  reason: string | null;
+  amountPaise: number;
+  vpa: string | null;
+  uri: string | null;
+  qrDataUrl: string | null;
 }
 
 export interface GatewayEvent {

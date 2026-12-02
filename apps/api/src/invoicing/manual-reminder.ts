@@ -99,7 +99,7 @@ export class ManualReminderService {
     for (const channel of this.channels(f)) {
       let res: SendResult;
       try {
-        res = channel === 'WHATSAPP' ? await this.senders.whatsapp!.sendTemplate(normalizePhone(f.phone!)!, m.template, m.params) : await this.senders.email.send(f.email!, m.subject, m.body);
+        res = channel === 'WHATSAPP' ? await this.senders.whatsapp!.sendTemplate(normalizePhone(f.phone!)!, m.template, m.params) : await this.senders.email.send(f.email!, m.subject, m.body + (await this.linkLine(invoiceId)));
       } catch (e) {
         res = { ok: false, permanent: false, error: (e as Error).message };
       }
@@ -111,6 +111,10 @@ export class ManualReminderService {
       await this.log(userId, invoiceId, channel, 'FAILED', res.error, at, null);
     }
     throw new WsError('INVALID', 'The reminder could not be delivered. Nothing was sent; you can try again.' + (last ? '' : ''));
+  }
+
+  private linkLine(invoiceId: string): Promise<string> {
+    return this.db.query<{ url: string }>(`SELECT short_url AS url FROM payment_links WHERE invoice_id = $1 AND status = 'ACTIVE' AND expires_at > $2 ORDER BY created_at DESC LIMIT 1`, [invoiceId, this.now().toISOString()]).then((r) => (r.rows[0] ? `\n\nYou can also pay online: ${r.rows[0].url}` : ''), () => '');
   }
 
   private log(userId: string, invoiceId: string, channel: Channel, status: 'SENT' | 'FAILED', error: string | null, at: Date, providerId: string | null): Promise<unknown> {

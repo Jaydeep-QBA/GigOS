@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { formatDateIN, formatINR } from '@stageledger/domain';
+import { formatDateIN, formatINR, planPaymentMethods } from '@stageledger/domain';
 import { normalizePhone } from '../auth/phone.js';
 import type { Db } from '../auth/users.js';
 import { mapDbError, WsError } from '../workspaces/repo.js';
@@ -73,6 +73,8 @@ export interface PaymentLinkState {
   /** Why a link cannot be made, in words. */
   reason: string | null;
   link: { url: string; amountPaise: number; expiresAt: string; status: 'ACTIVE' | 'PAID' | 'CANCELLED' | 'EXPIRED'; stale: boolean } | null;
+  /** What the gateway would take from the amount owed, so the artist can choose a free UPI payment instead (US-07.14). */
+  fee: { percent: string; feePaise: number; youReceivePaise: number; note: string } | null;
   /** Ready-to-send wording for the client, when there is a usable link. */
   shareText: string | null;
 }
@@ -125,9 +127,12 @@ export class PaymentLinkService {
     const status = !l ? null : expired ? ('EXPIRED' as const) : l.status;
     const stale = !!l && l.status === 'ACTIVE' && Math.abs(l.amount - f.outstanding) > TOLERANCE;
     const usable = !!l && status === 'ACTIVE' && !stale;
+    const owed = f.outstanding;
+    const feePaise = owed > TOLERANCE ? planPaymentMethods(owed).gatewayFeeAvoided : 0;
     return {
       available: !reason,
       reason,
+      fee: owed > TOLERANCE ? { percent: '2.36', feePaise, youReceivePaise: owed - feePaise, note: 'The gateway takes about 2% plus GST. A direct UPI or bank transfer costs nothing.' } : null,
       link: l && status ? { url: l.url, amountPaise: l.amount, expiresAt: new Date(l.expires_at).toISOString(), status, stale } : null,
       shareText: usable ? `Hello ${f.client}, you can pay ${f.supplier ?? 'us'} for invoice ${f.number} (${formatINR(l!.amount)}) online here: ${l!.url} The link works until ${formatDateIN(new Date(l!.expires_at).toISOString().slice(0, 10))}.` : null,
     };
@@ -175,6 +180,20 @@ export class PaymentLinkService {
     return { ...this.view(after), reused: false };
   }
 
+  /** After a payment or a cancellation: if nothing is owed any more, close the live link so nobody pays twice. Never throws. */
+  async closeIfSettled(userId: string, invoiceId: string): Promise<void> {
+    try {
+      const f = await this.db.asUser(userId, (tx) => this.facts(tx, invoiceId));
+      const l = f.link;
+      if (!l || l.status !== 'ACTIVE') return;
+      if (!(f.status === 'PAID' || f.status === 'CANCELLED' || f.outstanding <= TOLERANCE)) return;
+      await this.provider?.cancel(l.provider_id).catch(() => false);
+      await this.db.asUser(userId, (tx) => tx.query(`UPDATE payment_links SET status = 'CANCELLED', closed_at = $2 WHERE link_id = $1 AND status = 'ACTIVE'`, [l.id, this.now().toISOString()]));
+    } catch {
+      // best effort: the webhook and the next request also close it
+    }
+  }
+
   /** Close the live link, e.g. when the artist agrees another way of paying with the client. */
   async cancel(userId: string, invoiceId: string): Promise<PaymentLinkState> {
     const f = await this.db.asUser(userId, (tx) => this.facts(tx, invoiceId)).catch(mapDbError);
@@ -184,4 +203,10 @@ export class PaymentLinkService {
     await this.db.asUser(userId, (tx) => tx.query(`UPDATE payment_links SET status = 'CANCELLED', closed_at = $2 WHERE link_id = $1 AND status = 'ACTIVE'`, [l.id, this.now().toISOString()])).catch(mapDbError);
     return this.state(userId, invoiceId);
   }
+}
+
+/** A line to add to an email when the invoice has a live payment link; empty otherwise. Read-only, works on any query handle. */
+export async function liveLinkLine(q: Pick<Db, 'query'>, invoiceId: string, now: Date): Promise<string> {
+  const r = await q.query<{ url: string }>(`SELECT short_url AS url FROM payment_links WHERE invoice_id = $1 AND status = 'ACTIVE' AND expires_at > $2 ORDER BY created_at DESC LIMIT 1`, [invoiceId, now.toISOString()]);
+  return r.rows[0] ? `\n\nYou can also pay online: ${r.rows[0].url}` : '';
 }

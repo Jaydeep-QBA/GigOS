@@ -77,12 +77,12 @@ export class NoticeService {
     return this.db.asUser(userId, async (tx) => {
       const f = await this.facts(tx, invoiceId);
       const a = this.assess(f, asOf);
-      const h = await tx.query<{ id: string; at: string; channel: 'EMAIL' | 'WHATSAPP'; recipient: string; status: 'SENT' | 'FAILED'; error: string | null; sha: string; d_status: Delivery['status'] | null; d_at: string | null; r_at: string | null; d_fail: string | null }>(
-        `SELECT n.notice_id AS id, n.created_at::text AS at, n.channel, n.recipient, n.status, n.error, n.body_sha256 AS sha, w.status AS d_status, w.delivered_at::text AS d_at, w.read_at::text AS r_at, w.failure AS d_fail
+      const h = await tx.query<{ id: string; at: string; channel: 'EMAIL' | 'WHATSAPP'; recipient: string; status: 'SENT' | 'FAILED'; error: string | null; sha: string; d_status: Delivery['status'] | null; d_at: string | null; r_at: string | null; d_fail: string | null; d_fb: 'SENT' | 'FAILED' | null }>(
+        `SELECT n.notice_id AS id, n.created_at::text AS at, n.channel, n.recipient, n.status, n.error, n.body_sha256 AS sha, w.status AS d_status, w.delivered_at::text AS d_at, w.read_at::text AS r_at, w.failure AS d_fail, w.fallback_status AS d_fb
          FROM invoice_notices n LEFT JOIN wa_messages w ON w.kind = 'NOTICE' AND w.ref_id = n.notice_id WHERE n.invoice_id = $1 ORDER BY n.created_at DESC LIMIT 20`,
         [invoiceId],
       );
-      const history = h.rows.map((x) => ({ id: x.id, at: new Date(x.at).toISOString(), channel: x.channel, recipient: x.recipient, status: x.status, error: x.error, sha256: x.sha, delivery: x.d_status ? { status: x.d_status, deliveredAt: x.d_at ? new Date(x.d_at).toISOString() : null, readAt: x.r_at ? new Date(x.r_at).toISOString() : null, failure: x.d_fail } : null }));
+      const history = h.rows.map((x) => ({ id: x.id, at: new Date(x.at).toISOString(), channel: x.channel, recipient: x.recipient, status: x.status, error: x.error, sha256: x.sha, delivery: x.d_status ? { status: x.d_status, deliveredAt: x.d_at ? new Date(x.d_at).toISOString() : null, readAt: x.r_at ? new Date(x.r_at).toISOString() : null, failure: x.d_fail, fallback: x.d_fb } : null }));
       const lastSent = h.rows.find((x) => x.status === 'SENT');
       const next = lastSent ? addDays(todayIST(new Date(lastSent.at)), NOTICE_COOLDOWN_DAYS) : null;
       const d = a.reason ? null : this.draft(f, a.live, a.daysOverdue);

@@ -1,5 +1,5 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary, GatewayEvent } from './api';
 import type { Delivery } from './notice-types';
 
 export interface OdrView {
@@ -152,7 +152,7 @@ export function deliveryWords(d: Delivery | null): string | null {
   if (!d) return null;
   if (d.status === 'READ') return 'Read';
   if (d.status === 'DELIVERED') return 'Delivered';
-  if (d.status === 'FAILED') return 'Not delivered to their phone';
+  if (d.status === 'FAILED') return d.fallback === 'SENT' ? 'Not delivered on WhatsApp, so sent by email instead' : 'Not delivered to their phone';
   return 'Waiting for delivery';
 }
 
@@ -163,14 +163,17 @@ export interface PaymentLinkView {
   line: string | null;
   /** True when a live link can be closed. */
   canCancel: boolean;
+  /** What the gateway would take, and the free alternative. */
+  feeLine: string | null;
 }
 
 export function paymentLinkView(s: PaymentLinkState): PaymentLinkView {
   const l = s.link;
-  if (!s.available) return { action: null, line: l?.status === 'PAID' ? 'Paid online.' : null, canCancel: false };
-  if (l && l.status === 'ACTIVE' && !l.stale && s.shareText) return { action: { kind: 'SHARE', title: 'Share payment link' }, line: `Pay-online link for ${formatINR(l.amountPaise)}, works until ${formatDateIN(l.expiresAt.slice(0, 10))}.`, canCancel: true };
+  const feeLine = s.fee ? `The gateway takes about ${formatINR(s.fee.feePaise)} (${s.fee.percent}%), so you receive ${formatINR(s.fee.youReceivePaise)}. ${s.fee.note}` : null;
+  if (!s.available) return { action: null, line: l?.status === 'PAID' ? 'Paid online.' : null, canCancel: false, feeLine: null };
+  if (l && l.status === 'ACTIVE' && !l.stale && s.shareText) return { action: { kind: 'SHARE', title: 'Share payment link' }, line: `Pay-online link for ${formatINR(l.amountPaise)}, works until ${formatDateIN(l.expiresAt.slice(0, 10))}.`, canCancel: true, feeLine };
   const line = !l ? null : l.status === 'EXPIRED' ? 'The old payment link has expired.' : l.stale ? 'The amount owed has changed since the last link, so a new one is needed.' : l.status === 'CANCELLED' ? 'The last payment link was cancelled.' : null;
-  return { action: { kind: 'CREATE', title: 'Get payment link' }, line, canCancel: !!l && l.status === 'ACTIVE' };
+  return { action: { kind: 'CREATE', title: 'Get payment link' }, line, canCancel: !!l && l.status === 'ACTIVE', feeLine };
 }
 
 export interface SendNowView {
@@ -424,5 +427,27 @@ export function gstr1View(s: Gstr1Summary): Gstr1View {
     headline: !s.ready ? 'Not ready' : total === 0 ? 'No invoices in this period' : `${total} document${total === 1 ? '' : 's'} for ${s.supplier?.gstin ?? 'your GSTIN'}`,
     rows,
     note: 'StageLedger does not file the return. Give these papers to your CA, who checks them and files on the GST portal.',
+  };
+}
+
+export function gatewayEventsView(events: GatewayEvent[]): { empty: string | null; rows: { id: string; line: string; why: string; tone: 'warn' | 'muted' }[] } {
+  const WHY: Record<string, string> = {
+    MORE_THAN_OUTSTANDING: 'The client paid more than was owed. Refund the extra in Razorpay.',
+    ALREADY_PAID: 'The invoice was already paid. Check for a double payment and refund if needed.',
+    CANCELLED: 'The invoice had been cancelled.',
+    CREDIT_NOTE: 'A credit note covers this invoice.',
+    NO_INVOICE_IN_NOTES: 'The payment did not say which invoice it was for. Match it by hand.',
+    UNKNOWN_INVOICE: 'The invoice named on the payment is not in your books.',
+    NOT_INR: 'The payment was not in rupees.',
+    BAD_AMOUNT: 'The amount was not valid.',
+  };
+  return {
+    empty: events.length ? null : 'Every online payment has been matched to an invoice.',
+    rows: events.map((e) => ({
+      id: e.id,
+      line: `${formatDateIN(e.at.slice(0, 10))} · ${formatINR(e.amountPaise)} · ${e.paymentId}`,
+      why: (e.reason && WHY[e.reason]) || (e.reason?.startsWith('STATUS_') ? 'The payment had not been captured yet.' : 'Needs a look.'),
+      tone: e.status === 'REJECTED' ? 'warn' : 'muted',
+    })),
   };
 }

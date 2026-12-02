@@ -12,6 +12,7 @@ import { InvoiceService } from './invoicing/service.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
 import { RazorpayLinks } from './invoicing/payment-link.js';
+import { ReceiptFallback } from './notify/fallback.js';
 import { ReceiptRepo } from './notify/receipts.js';
 import { ReminderWorker } from './notify/reminders.js';
 import { consoleEmail, consolePush, consoleSms, consoleWhatsApp } from './notify/senders.js';
@@ -39,7 +40,7 @@ const evidenceStore = new FileEvidenceStore(process.env['EVIDENCE_DIR'] ?? '.evi
 const box = new SecretBox(process.env['FIELD_ENCRYPTION_KEY'] ?? '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', process.env['FIELD_HASH_KEY'] ?? '0f1e2d3c4b5a69788796a5b4c3d2e1f0');
 const profiles = new TaxProfileRepo(db, box);
 
-const receipts = new ReceiptRepo(db);
+const receipts = new ReceiptRepo(db, (ids) => new ReceiptFallback(db, consoleEmail).run(ids));
 const app = buildServer({
   onStatuses: (s) => receipts.apply(s),
   store: evidenceStore,

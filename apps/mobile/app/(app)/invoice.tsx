@@ -1,9 +1,9 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Image, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { todayIST, formatDateIN, formatINR } from '@stageledger/domain';
 import { useAuth } from '../../src/auth/AuthProvider';
-import { serverMessage, type InvoiceDetail, type PaymentLinkState, type ReminderState, type SendNowState } from '../../src/invoicing/api';
+import { serverMessage, type InvoiceDetail, type PaymentLinkState, type ReminderState, type SendNowState, type UpiState } from '../../src/invoicing/api';
 import { rupeesToPaise } from '../../src/band/form';
 import { shareBytes } from '../../src/invoicing/share';
 import { buildPayment, type PaymentForm } from '../../src/invoicing/form';
@@ -26,12 +26,14 @@ export default function InvoiceScreen() {
   const [busy, setBusy] = useState(false);
   const [sendNow, setSendNow] = useState<SendNowState | null>(null);
   const [pl, setPl] = useState<PaymentLinkState | null>(null);
+  const [upi, setUpi] = useState<UpiState | null>(null);
 
   const load = useCallback(async () => {
     try {
       setDetail(await invoicing.invoice(invoiceId));
       invoicing.reminders(invoiceId).then(setRem).catch(() => setRem(null));
       invoicing.paymentLink(invoiceId).then(setPl).catch(() => setPl(null));
+      invoicing.upi(invoiceId).then(setUpi).catch(() => setUpi(null));
     } catch (e) {
       setError(serverMessage(e, 'Could not load this invoice.'));
     }
@@ -175,6 +177,13 @@ export default function InvoiceScreen() {
       {notice ? <Text style={{ color: notice.tone === 'ok' ? colors.ok : colors.warn }}>{notice.text}</Text> : null}
       <ErrorText>{error}</ErrorText>
       <Button title="Share PDF" onPress={share} busy={busy} />
+      {upi?.available && upi.qrDataUrl ? (
+        <View style={[s.card, { alignItems: 'center' }]}>
+          <Text style={s.status}>Ask the client to scan</Text>
+          <Image source={{ uri: upi.qrDataUrl }} style={{ width: 200, height: 200 }} accessibilityLabel="UPI QR code for the amount still owed" />
+          <Muted>{`${formatINR(upi.amountPaise)} to ${upi.vpa}. No fee.`}</Muted>
+        </View>
+      ) : null}
       {pl && detail.invoice.kind !== 'CREDIT_NOTE' ? <PayLinkRow state={pl} busy={busy} onPress={payLink} onCancel={closePayLink} /> : null}
       {detail.invoice.overdue?.state === 'MSME_BREACH' ? <Button title="Send a gentle reminder (s.43B(h))" secondary onPress={() => router.push({ pathname: '/notice', params: { invoiceId } })} /> : null}
       {detail.invoice.overdue?.state === 'MSME_BREACH' ? <Button title="Recover under MSME law (ODR pack)" onPress={() => router.push({ pathname: '/odr', params: { invoiceId, workspaceId: workspaceId ?? '' } })} /> : null}
@@ -224,6 +233,7 @@ function PayLinkRow({ state, busy, onPress, onCancel }: { state: PaymentLinkStat
     <View style={{ gap: space.sm }}>
       {v.action ? <Button title={v.action.title} secondary onPress={() => onPress(v.action!.kind)} busy={busy} /> : null}
       {v.line ? <Muted>{v.line}</Muted> : null}
+      {v.feeLine && v.action?.kind === 'CREATE' ? <Muted>{v.feeLine}</Muted> : null}
       {v.canCancel ? <Button title="Cancel payment link" secondary onPress={onCancel} /> : null}
     </View>
   );

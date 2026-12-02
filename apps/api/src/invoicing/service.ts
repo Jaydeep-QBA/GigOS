@@ -458,7 +458,8 @@ export class InvoiceService {
           [invoiceId, inv.workspace_id, p.creditPaise, tds, p.receivedOn, p.utr ?? null, p.method ?? 'UPI', tdsCheck?.status ?? null, userId, source],
         );
         await tx.query(`UPDATE invoices SET status = $2, amount_settled_paise = $3 WHERE invoice_id = $1`, [invoiceId, status, settled]);
-        if (tds > 0) await tx.query(`UPDATE tds_ledger SET tds_deducted_paise = tds_deducted_paise + $2 WHERE invoice_id = $1`, [invoiceId, tds]);
+        // TDS belongs to the quarter in which it was deducted, which is when the money was credited.
+        if (tds > 0) await tx.query(`UPDATE tds_ledger SET tds_deducted_paise = tds_deducted_paise + $2, fy_code = $3, quarter = $4 WHERE invoice_id = $1`, [invoiceId, tds, fyCode(p.receivedOn), fyQuarter(p.receivedOn)]);
         return { status, settledPaise: settled, outstandingPaise: Math.max(0, due - settled), tdsPaise: tds, tdsCheck };
     }
   }

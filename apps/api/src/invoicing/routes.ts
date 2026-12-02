@@ -15,6 +15,7 @@ import { ManualReminderService } from './manual-reminder.js';
 import { NoticeService, type NoticeSenders } from './notice.js';
 import { OdrService } from './odr.js';
 import { PaymentLinkService, type PaymentLinkProvider } from './payment-link.js';
+import { UpiService } from './upi.js';
 import { ReminderRepo } from './reminders.js';
 import { MAX_TDS_FILE_BYTES, TdsService } from './tds.js';
 import type { InvoiceService } from './service.js';
@@ -135,6 +136,7 @@ export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps):
   app.post('/gigs/:id/invoices/preview', (req, reply) => guarded(req, reply, (u) => d.invoices.preview(u, param(req), invoiceBody.parse(req.body))));
   app.post('/gigs/:id/invoices', (req, reply) => guarded(req, reply, async (u) => reply.code(201).send(await d.invoices.issue(u, param(req), invoiceBody.parse(req.body)))));
   app.get('/invoices/:id', (req, reply) => guarded(req, reply, (u) => d.invoices.get(u, param(req))));
+  const links = new PaymentLinkService(d.db, d.paymentLinks ?? null, () => (d.now ? new Date(d.now()) : new Date()));
   app.get('/invoices/:id/pdf', (req, reply) =>
     guarded(req, reply, async (u) => {
       const p = await d.invoices.pdf(u, param(req));
@@ -150,13 +152,17 @@ export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps):
       const b = z
         .object({ creditPaise: z.number().int().positive(), tdsPaise: z.number().int().nonnegative().optional(), receivedOn: date, utr: z.string().trim().min(6).max(30).optional(), method: z.enum(['UPI', 'NEFT', 'RTGS', 'CASH', 'CHEQUE', 'OTHER']).optional() })
         .parse(req.body);
-      return reply.code(201).send(await d.invoices.recordPayment(u, param(req), b));
+      const paid = await d.invoices.recordPayment(u, param(req), b);
+      await links.closeIfSettled(u, param(req));
+      return reply.code(201).send(paid);
     }),
   );
   app.post('/invoices/:id/credit-note', (req, reply) =>
     guarded(req, reply, async (u) => {
       const b = z.object({ creditTaxablePaise: z.number().int().positive().optional(), reason: z.string().trim().min(1).max(300) }).parse(req.body);
-      return reply.code(201).send({ invoice: await d.invoices.creditNote(u, param(req), b) });
+      const note = await d.invoices.creditNote(u, param(req), b);
+      await links.closeIfSettled(u, param(req));
+      return reply.code(201).send({ invoice: note });
     }),
   );
 
@@ -203,8 +209,10 @@ export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps):
     }),
   );
 
+  const upi = new UpiService(d.db);
+  app.get('/invoices/:id/upi', (req, reply) => guarded(req, reply, (u) => upi.state(u, param(req))));
+
   // Pay-online link for what is still owed on an invoice.
-  const links = new PaymentLinkService(d.db, d.paymentLinks ?? null, () => (d.now ? new Date(d.now()) : new Date()));
   app.get('/invoices/:id/payment-link', (req, reply) => guarded(req, reply, (u) => links.state(u, param(req))));
   app.post('/invoices/:id/payment-link', (req, reply) => guarded(req, reply, async (u) => reply.code(201).send(await links.create(u, param(req)))));
   app.post('/invoices/:id/payment-link/cancel', (req, reply) => guarded(req, reply, (u) => links.cancel(u, param(req))));

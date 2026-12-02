@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createInvoicingApi, type Delivery, type ReminderState, type SendNowState } from '../src/invoicing/api';
 import { deliveryWords, reminderView, sendNowView } from '../src/invoicing/viewmodel';
 
-const d = (status: Delivery['status']): Delivery => ({ status, deliveredAt: null, readAt: null, failure: null });
+const d = (status: Delivery['status']): Delivery => ({ status, deliveredAt: null, readAt: null, failure: null, fallback: null });
 
 describe('delivery receipts wording', () => {
   it('says what the phone company told us, in plain words', () => {

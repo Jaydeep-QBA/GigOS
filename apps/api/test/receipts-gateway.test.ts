@@ -13,6 +13,7 @@ import { GigRepo } from '../src/gigs/repo.js';
 import { ClientRepo, TaxProfileRepo } from '../src/invoicing/profile.js';
 import { InvoiceService } from '../src/invoicing/service.js';
 import { RazorpayLinks, type CreateLinkRequest, type CreateLinkResult, type PaymentLinkProvider } from '../src/invoicing/payment-link.js';
+import { ReceiptFallback } from '../src/notify/fallback.js';
 import { ReceiptRepo } from '../src/notify/receipts.js';
 import { ReminderWorker } from '../src/notify/reminders.js';
 import type { EmailAttachment, EmailSender, SendResult, WhatsAppSender } from '../src/notify/senders.js';
@@ -69,7 +70,7 @@ async function setup(opts: { consent?: boolean; gateway?: boolean; links?: boole
   const mail = new Mail();
   const profiles = new TaxProfileRepo(db, new SecretBox('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', 'a1b2c3d4e5f60718293a4b5c6d7e8f90'));
   const tokens = new TokenService(new MemoryRefreshStore(), { secret: 'a-very-long-signing-secret-for-tests-0123456789' });
-  const receipts = new ReceiptRepo(db);
+  const receipts = new ReceiptRepo(db, (ids) => new ReceiptFallback(db, mail, () => new Date(clock.t)).run(ids));
   const app = buildServer({
     store, repo: new MemoryEvidenceRepo(), whatsapp: { appSecret: APP_SECRET, verifyToken: 'v' }, resolveWorkspace: async () => null, enqueue: async () => {},
     onStatuses: (s) => receipts.apply(s),
@@ -513,5 +514,102 @@ describe('GSTR-1 export', () => {
     expect((await t.call('meera', 'GET', `/workspaces/${WB}/gstr1/export?${q('2026-11-01', '2026-11-30')}`)).json().message).toBe('GSTR-1 is only for GST-registered suppliers');
     expect((await t.call('rohan', 'GET', `/workspaces/${WB}/gstr1/summary?${q('2026-11-01', '2026-11-30')}`)).statusCode).toBe(403);
     expect((await t.call('rohan', 'GET', `/workspaces/${WB}/gstr1/export?${q('2026-11-01', '2026-11-30')}`)).statusCode).toBe(403);
+  });
+});
+
+describe('email fallback when WhatsApp cannot deliver', () => {
+  const fail = (id: string) => status(id, 'failed', ts('2027-01-12T05:01:00Z'), [{ code: 131026, title: 'Message undeliverable' }]);
+  it('sends the same reminder once by email and says so on the timeline', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.worker.runOnce(new Date(day('2026-12-01')));
+    await t.worker.runOnce(new Date(day('2027-01-12')));
+    t.clock.t = day('2027-01-12');
+    expect(t.mail.sent).toHaveLength(0);
+    await t.metaHook(fail(t.wa.sent[0]!.id));
+    expect(t.mail.sent).toHaveLength(1);
+    expect(t.mail.sent[0]).toMatchObject({ to: 'accounts@percept.example' });
+    expect(t.mail.sent[0]!.body).toContain('INV-2026-27/001');
+    await t.metaHook(fail(t.wa.sent[0]!.id)); // the callback repeats
+    expect(t.mail.sent).toHaveLength(1);
+    expect((await timeline(t, inv.id))[0]!.delivery).toMatchObject({ status: 'FAILED', fallback: 'SENT' });
+  });
+  it('does nothing when the client has no email, the message was delivered, or the invoice is paid', async () => {
+    const noMail = await setup();
+    await invoiced(noMail, { phone: '98200 01234' });
+    await noMail.worker.runOnce(new Date(day('2026-12-01')));
+    await noMail.worker.runOnce(new Date(day('2027-01-12')));
+    await noMail.metaHook(fail(noMail.wa.sent[0]!.id));
+    expect(noMail.mail.sent).toHaveLength(0);
+    const ok = await setup();
+    await invoiced(ok);
+    await ok.worker.runOnce(new Date(day('2026-12-01')));
+    await ok.worker.runOnce(new Date(day('2027-01-12')));
+    await ok.metaHook(status(ok.wa.sent[0]!.id, 'delivered', ts('2027-01-12T05:01:00Z')));
+    await ok.metaHook(fail(ok.wa.sent[0]!.id));
+    expect(ok.mail.sent).toHaveLength(0);
+    const paid = await setup();
+    const p = await invoiced(paid);
+    await paid.worker.runOnce(new Date(day('2026-12-01')));
+    await paid.worker.runOnce(new Date(day('2027-01-12')));
+    await paid.call('meera', 'POST', `/invoices/${p.id}/payments`, { creditPaise: 14_750_000, tdsPaise: 0, receivedOn: '2027-01-12' });
+    await paid.metaHook(fail(paid.wa.sent[0]!.id));
+    expect(paid.mail.sent).toHaveLength(0);
+  });
+});
+
+describe('payment-link follow-ups, UPI QR and fee preview', () => {
+  it('shows what the gateway would cost, so a free UPI payment can be chosen', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    const s = (await t.call('meera', 'GET', `/invoices/${inv.id}/payment-link`)).json();
+    expect(s.fee).toMatchObject({ percent: '2.36', feePaise: 348_100, youReceivePaise: 14_750_000 - 348_100 });
+    expect(s.fee.note).toMatch(/costs nothing/);
+  });
+  it('closes the live link at the gateway when a payment or a credit note settles the invoice', async () => {
+    const t = await setup();
+    const a = await invoiced(t);
+    await t.call('meera', 'POST', `/invoices/${a.id}/payment-link`);
+    await t.call('meera', 'POST', `/invoices/${a.id}/payments`, { creditPaise: 14_750_000, tdsPaise: 0, receivedOn: '2026-12-02' });
+    expect(t.fake.cancelled).toEqual(['plink_1']);
+    expect((await t.pg.query(`SELECT status FROM payment_links`)).rows).toEqual([{ status: 'CANCELLED' }]);
+    const c = await setup();
+    const b = await invoiced(c);
+    await c.call('meera', 'POST', `/invoices/${b.id}/payment-link`);
+    await c.call('meera', 'POST', `/invoices/${b.id}/payments`, { creditPaise: 1_000_000, tdsPaise: 0, receivedOn: '2026-12-02' });
+    expect(c.fake.cancelled).toEqual([]); // still owed: the link stays, marked out of date
+    const d = await setup();
+    const e = await invoiced(d);
+    await d.call('meera', 'POST', `/invoices/${e.id}/payment-link`);
+    expect((await d.call('meera', 'POST', `/invoices/${e.id}/credit-note`, { reason: 'Gig cancelled' })).statusCode).toBe(201);
+    expect(d.fake.cancelled).toEqual(['plink_1']);
+  });
+  it('adds the live link to the email when a reminder is sent now', async () => {
+    const t = await setup();
+    const inv = await invoiced(t, { email: 'accounts@percept.example' });
+    t.clock.t = day('2027-01-25');
+    await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link`);
+    await t.call('meera', 'POST', `/invoices/${inv.id}/reminders/send-now`, { confirm: true });
+    expect(t.mail.sent[0]!.body).toContain('You can also pay online: https://rzp.io/i/abc1');
+  });
+  it('gives the artist a UPI QR for what is still owed, within the UPI limit', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.call('meera', 'PUT', `/workspaces/${WB}/tax-profile`, { ...profile, upiVpa: 'kaveri@okhdfcbank' });
+    const big = (await t.call('meera', 'GET', `/invoices/${inv.id}/upi`)).json();
+    expect(big).toMatchObject({ available: false, reason: expect.stringMatching(/above the UPI limit/) }); // ₹1,47,500 is over ₹1 lakh
+    await t.call('meera', 'POST', `/invoices/${inv.id}/payments`, { creditPaise: 5_000_000, tdsPaise: 0, receivedOn: '2026-12-02' });
+    const ok = (await t.call('meera', 'GET', `/invoices/${inv.id}/upi`)).json();
+    expect(ok).toMatchObject({ available: true, amountPaise: 9_750_000, vpa: 'kaveri@okhdfcbank' });
+    expect(ok.uri).toContain('upi://pay?');
+    expect(ok.uri).toContain('am=97500.00');
+    expect(ok.qrDataUrl).toMatch(/^data:image\/png;base64,/);
+    expect((await t.call('rohan', 'GET', `/invoices/${inv.id}/upi`)).statusCode).toBe(404);
+  });
+  it('asks for a UPI id when there is none', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.call('meera', 'POST', `/invoices/${inv.id}/payments`, { creditPaise: 5_000_000, tdsPaise: 0, receivedOn: '2026-12-02' });
+    expect((await t.call('meera', 'GET', `/invoices/${inv.id}/upi`)).json()).toMatchObject({ available: false, reason: 'Add your UPI ID in the tax profile', qrDataUrl: null });
   });
 });

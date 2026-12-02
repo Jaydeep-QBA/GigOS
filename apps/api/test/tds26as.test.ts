@@ -49,7 +49,7 @@ async function setup() {
 type T = Awaited<ReturnType<typeof setup>>;
 
 /** Issue an invoice for `fee` rupees (+18% GST) to a client with a TAN, and log the bank credit after a 10% TDS. */
-async function bill(t: T, o: { name: string; tan: string; pan: string; email: string | null; fee: number; date: string; deducted?: boolean }) {
+async function bill(t: T, o: { name: string; tan: string; pan: string; email: string | null; fee: number; date: string; deducted?: boolean; paidOn?: string }) {
   const cr = await t.call('meera', 'POST', `/workspaces/${WB}/clients`, { entityName: o.name, gstin: g('27', o.pan), tan: o.tan, ...(o.email ? { email: o.email } : {}) });
   if (cr.statusCode !== 201) throw new Error(cr.body);
   const gig = (await t.call('meera', 'POST', '/gigs', { workspaceId: WB, title: `${o.name} show`, eventDate: o.date, stateCode: '27', status: 'CONFIRMED', grossFeePaise: o.fee * 100 })).json().gig.id as string;
@@ -58,7 +58,7 @@ async function bill(t: T, o: { name: string; tan: string; pan: string; email: st
   if (ir.statusCode !== 201) throw new Error(ir.body);
   const inv = ir.json().invoice;
   if (o.deducted !== false) {
-    const pr = await t.call('meera', 'POST', `/invoices/${inv.id}/payments`, { creditPaise: Math.round(o.fee * 108), receivedOn: '2026-11-30', utr: `UTR${o.tan}` });
+    const pr = await t.call('meera', 'POST', `/invoices/${inv.id}/payments`, { creditPaise: Math.round(o.fee * 108), receivedOn: o.paidOn ?? o.date, utr: `UTR${o.tan}` });
     if (pr.statusCode !== 201) throw new Error(pr.body);
   }
   return inv as { id: string; number: string };
@@ -110,6 +110,13 @@ function xlsx(): Uint8Array {
   return zipSync({ '[Content_Types].xml': strToU8('<Types/>'), 'xl/sharedStrings.xml': strToU8(sst), 'xl/worksheets/sheet1.xml': strToU8(sheet) });
 }
 
+  it('files TDS under the quarter in which it was deducted, not the quarter of the invoice', async () => {
+    const t = await setup();
+    await t.call('meera', 'PUT', `/workspaces/${WB}/tax-profile`, profile);
+    const inv = await bill(t, { name: 'Late Payer', tan: 'MUMA00077A', pan: 'AAACB8921K', email: null, fee: 100_000, date: '2026-12-20', paidOn: '2027-01-15' });
+    const row = (await t.pg.query<{ fy_code: string; quarter: string }>(`SELECT fy_code, quarter FROM tds_ledger WHERE invoice_id = '${inv.id}'`)).rows[0];
+    expect(row).toEqual({ fy_code: '2026-27', quarter: 'Q4' });
+  });
 describe('TDS ledger (US-08.01–08.03)', () => {
   it('lists TDS by FY, then quarter, then deductor TAN with totals', async () => {
     const t = await setup();
