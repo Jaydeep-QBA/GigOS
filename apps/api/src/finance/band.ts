@@ -21,10 +21,13 @@ export interface GigPayouts {
 }
 export interface MyPayout { lineId: string; gigId: string; title: string; date: string; roleLabel: string; amountPaise: number; paidPaise: number; status: PayoutStatus; payments: PayoutPayment[] }
 
+/** What the member is told when a payment is recorded for them. */
+export interface PaidInfo { title: string; date: string; amountPaise: number; utr: string; settled: boolean }
+
 const MODES: SplitMode[] = ['EQUAL', 'FIXED_FEE', 'PERCENT_AFTER_FUND'];
 
 export class BandService {
-  constructor(private readonly db: Db, private readonly pnl: Pnl) {}
+  constructor(private readonly db: Db, private readonly pnl: Pnl, private readonly onPaid?: (userId: string, info: PaidInfo) => Promise<unknown>) {}
 
   private async access(tx: Db, ws: string): Promise<{ m: boolean; ca: boolean }> {
     const r = await tx.query<{ m: boolean; ca: boolean; mem: boolean }>(`SELECT app.can_manage($1) AS m, app.is_ca($1) AS ca, app.is_member($1) AS mem`, [ws]);
@@ -181,10 +184,11 @@ export class BandService {
   }
 
   /** Records money the manager sent from their own UPI app. The UTR is the proof (US-06.07 AC-2). */
-  pay(userId: string, lineId: string, p: { amountPaise?: number; utr: string; paidOn: string }): Promise<PayoutLine> {
+  async pay(userId: string, lineId: string, p: { amountPaise?: number; utr: string; paidOn: string }): Promise<PayoutLine> {
     const utr = p.utr.trim();
     if (utr.length < 6) throw new WsError('INVALID', 'Enter the UTR from your payment app');
-    return this.db.asUser(userId, async (tx) => {
+    let tell: { member: string; info: PaidInfo } | null = null;
+    const result = await this.db.asUser(userId, async (tx) => {
       const l = await tx.query<{ ws: string; gig: string; user: string; amt: string; paid: string }>(`SELECT workspace_id AS ws, gig_id AS gig, user_id AS "user", amount_paise::text AS amt, paid_paise::text AS paid FROM band_payout_lines WHERE line_id = $1`, [lineId]);
       const row = l.rows[0];
       if (!row) throw new WsError('NOT_FOUND');
@@ -205,8 +209,13 @@ export class BandService {
       await tx.query(`UPDATE gig_lineup_splits s SET payout_status = $2, utr_reference = $3 FROM band_payout_lines l WHERE l.line_id = $1 AND s.gig_id = l.gig_id AND s.user_id = l.user_id AND s.role_label = l.role_label`, [lineId, status, utr]);
       const g = await tx.query<{ title: string; date: string }>(`SELECT title, to_char(event_date, 'YYYY-MM-DD') AS date FROM gigs WHERE gig_id = $1`, [row.gig]);
       const out = await this.lines(tx, `l.line_id = $1`, [lineId], true, `${g.rows[0]?.title ?? ''} ${formatDateIN(g.rows[0]?.date ?? '')}`);
+      tell = { member: row.user, info: { title: g.rows[0]?.title ?? '', date: g.rows[0]?.date ?? '', amountPaise: amount, utr, settled: status === 'SETTLED' } };
       return out[0] as PayoutLine;
     }).catch(mapDbError);
+    // Told only after the payment is saved. A failed message never undoes the record, and the member can always see it in the app.
+    const t = tell as { member: string; info: PaidInfo } | null;
+    if (t && t.member !== userId && this.onPaid) await this.onPaid(t.member, t.info).catch(() => undefined);
+    return result;
   }
 
   /** What the signed-in member is owed and has been paid, with the UTRs. Their own lines only (US-00.06). */

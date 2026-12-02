@@ -3,9 +3,9 @@ import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../../src/auth/AuthProvider';
-import { serverMessage, type BandMember, type GigPayouts, type PayoutLine, type SplitMode } from '../../src/invoicing/api';
+import { serverMessage, type BandMember, type GigCommission, type GigPayouts, type PayoutLine, type SplitMode } from '../../src/invoicing/api';
 import { readPastedPayment } from '../../src/invoicing/upi-paste';
-import { payoutRow, runLine, SPLIT_MODES } from '../../src/invoicing/viewmodel';
+import { gigCommissionLines, payoutRow, runLine, SPLIT_MODES } from '../../src/invoicing/viewmodel';
 import { colors, radius, space } from '../../src/theme';
 import { Button, Chips, ErrorText, Field, Muted, Title } from '../../src/ui/kit';
 
@@ -22,6 +22,7 @@ export default function PayoutsScreen() {
   const [open, setOpen] = useState<string | null>(null);
   const [utr, setUtr] = useState('');
   const [amount, setAmount] = useState('');
+  const [commission, setCommission] = useState<GigCommission | null>(null);
   const [pasted, setPasted] = useState('');
   const [pasteNotes, setPasteNotes] = useState<string[]>([]);
   const [paidOn, setPaidOn] = useState(todayIST());
@@ -39,8 +40,10 @@ export default function PayoutsScreen() {
         setMode(r.mode);
         setFund(String(r.fundBps / 100));
         setMembers(m);
+        setCommission(await invoicing.gigCommission(gigId).catch(() => null));
       } catch {
         setMembers([]);
+        setCommission(null);
       }
     } catch (e) {
       setError(serverMessage(e, 'Could not load the payouts.'));
@@ -80,6 +83,19 @@ export default function PayoutsScreen() {
             <Field key={m.userId} label={`${m.name ?? 'Member'}: share of the rest (%)`} keyboardType="numeric" defaultValue={String(m.shareBps / 100)}
               onEndEditing={(e) => void act(() => invoicing.saveBandMember(workspaceId, m.userId, { shareBps: Math.round((Number(e.nativeEvent.text) || 0) * 100) }), 'Could not save the share.')} />
           )) : null}
+        </View>
+      ) : null}
+
+      {manager && commission ? (
+        <View style={s.card}>
+          <Text style={s.sub}>Commission on this gig</Text>
+          {gigCommissionLines(commission).map((x) => <Muted key={x}>{x}</Muted>)}
+          {commission.stored ? (
+            <>
+              <Muted>{locked ? 'The band payouts below were already shared out, so a new figure here does not change them.' : 'If an expense was approved late or the fee changed, recalculate to refresh these figures.'}</Muted>
+              <Button title="Recalculate commission" secondary busy={busy} onPress={() => act(() => invoicing.recalcCommission(gigId), 'Could not recalculate.')} />
+            </>
+          ) : null}
         </View>
       ) : null}
 

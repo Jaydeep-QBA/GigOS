@@ -175,6 +175,7 @@ export default function BandScreen() {
       )}
       <Button title="My discography" secondary onPress={() => router.push('/discography')} />
       <Button title="What I am owed" secondary onPress={() => router.push('/my-payouts')} />
+      {wsId && data?.canManage ? <Button title="Plan and usage" secondary onPress={() => router.push({ pathname: '/plan', params: { workspaceId: wsId } })} /> : null}
       <Button title="Privacy and my data" secondary onPress={() => router.push('/privacy')} />
     </ScrollView>
   );

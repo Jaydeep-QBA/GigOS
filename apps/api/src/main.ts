@@ -25,6 +25,8 @@ import { withPrivacyNotice } from './privacy/notice.js';
 import { SubService } from './subs/service.js';
 import { UserMessenger } from './notify/direct.js';
 import { IngestService } from './ingest/service.js';
+import { formatDateIN, formatINR } from '@stageledger/domain';
+import type { PaidInfo } from './finance/band.js';
 import { AviationStackProvider } from './flights/provider.js';
 import { FlightWatcher } from './flights/watcher.js';
 import { RazorpayLinks } from './invoicing/payment-link.js';
@@ -79,6 +81,13 @@ const credits = new CreditService(db, evidenceStore, otp, { email: thirdPartyEma
 const gigRepo = new GigRepo(db);
 const financeRepo = new FinanceRepo(db, evidenceStore);
 const ingest = new IngestService(db, gigRepo, new DaySheetRepo(db));
+const messenger = new UserMessenger(db, consolePush, consoleWhatsApp);
+/** Tells a band member their payment was recorded. WhatsApp is used only when they have no working device (template payout_recorded_v1). */
+const tellPaid = (member: string, i: PaidInfo) => {
+  const amount = formatINR(i.amountPaise);
+  const body = `${amount} was paid to you for ${i.title}${i.date ? ` (${formatDateIN(i.date)})` : ''}. UTR ${i.utr}.${i.settled ? '' : ' This is a part payment.'} Check your UPI app.`;
+  return messenger.tell(member, { title: `Payment recorded: ${amount}`, body, data: { type: 'PAYOUT' }, template: { name: 'payout_recorded_v1', params: [i.title, amount, i.utr] } });
+};
 const insights = new InsightsService(db, (u, g) => financeRepo.pnl(u, g));
 const contracts = new ContractService(db, evidenceStore, otp, gigRepo, { email: thirdPartyEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret');
 const receipts = new ReceiptRepo(db, (ids) => new ReceiptFallback(db, thirdPartyEmail).run(ids));
@@ -108,7 +117,7 @@ const app = buildServer({
   credits: { credits, tokens },
   contracts: { contracts, tokens },
   insights: { insights, tokens },
-  econ: { commission: new CommissionService(db), band: new BandService(db, (u, g) => financeRepo.pnl(u, g)), tokens },
+  econ: { commission: new CommissionService(db), band: new BandService(db, (u, g) => financeRepo.pnl(u, g), tellPaid), tokens },
   agency: { agency: new AgencyService(db, gigRepo), tokens },
   advance: { riders: new RiderService(db, evidenceStore), advance: new AdvanceService(db, evidenceStore, otp, gigRepo, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret'), inbox: new ReviewInbox(db, evidenceStore), tokens },
   subs: { subs: subService, tokens },
@@ -133,7 +142,6 @@ setInterval(() => void worker.runOnce().catch((e) => console.error('worker', e))
 setInterval(() => void subService.tick().catch((e) => console.error('sub cascade', e)), 15_000).unref();
 
 // Flight delay alerts need a flight status service key; without one the watcher stays off (US-05.09).
-const messenger = new UserMessenger(db, consolePush, consoleWhatsApp);
 if (process.env['AVIATIONSTACK_KEY']) {
   const watcher = new FlightWatcher(db, new AviationStackProvider(process.env['AVIATIONSTACK_KEY']), messenger);
   setInterval(() => void watcher.tick().catch((e) => console.error('flight watcher', e)), 5 * 60_000).unref();

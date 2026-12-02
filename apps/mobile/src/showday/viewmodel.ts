@@ -40,3 +40,22 @@ export function incidentRow(i: Incident): { title: string; sub: string } {
 }
 
 export const KEY_WARNING = 'Write this recovery code down and keep it somewhere safe, away from this phone. The server cannot read your entries and cannot give the code back. Without it, a lost phone means the entries are gone.';
+
+/** A voice note stops by itself at this length, so a sealed entry stays well under the 8 MB the server accepts. */
+export const MAX_VOICE_SECONDS = 240;
+/** The server refuses more than 8 MB; sealing adds 16 bytes. */
+export const MAX_ENTRY_BYTES = 8 * 1024 * 1024 - 64;
+
+export function fitsEntry(plainBytes: number): boolean {
+  return plainBytes > 0 && plainBytes <= MAX_ENTRY_BYTES;
+}
+
+/** "0:07", "3:25". */
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function recordingLabel(seconds: number, recording: boolean): string {
+  return recording ? `Recording ${clock(seconds)} of ${clock(MAX_VOICE_SECONDS)}. Tap to stop.` : 'Record a voice note';
+}

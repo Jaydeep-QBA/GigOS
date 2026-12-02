@@ -1,8 +1,10 @@
+import { RecordingPresets, createAudioPlayer, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import { File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, Linking, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, Image, Linking, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { locationShareText } from '@stageledger/domain';
 import { useAuth } from '../../src/auth/AuthProvider';
@@ -10,7 +12,7 @@ import { serverMessage } from '../../src/invoicing/api';
 import { ensureKey, loadKey, phoneVault, restoreKey } from '../../src/showday/keystore';
 import type { EmergencyNumber, Incident, SafetyContact } from '../../src/showday/types';
 import { bytesText, fromB64, keyFromRecoveryCode, open, recoveryCode, seal, textBytes, toB64 } from '../../src/showday/vault';
-import { incidentRow, KEY_WARNING } from '../../src/showday/viewmodel';
+import { fitsEntry, incidentRow, KEY_WARNING, MAX_VOICE_SECONDS, recordingLabel } from '../../src/showday/viewmodel';
 import { colors, radius, space } from '../../src/theme';
 import { Button, ErrorText, Field, Muted, Title } from '../../src/ui/kit';
 
@@ -28,9 +30,16 @@ export default function SafetyScreen() {
   const [recovery, setRecovery] = useState<string | null>(null);
   const [restore, setRestore] = useState('');
   const [shown, setShown] = useState<Record<string, string>>({});
+  const [media, setMedia] = useState<Record<string, { kind: 'PHOTO' | 'AUDIO'; uri: string }>>({});
+  const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
+  const mediaRef = useRef<Record<string, { kind: 'PHOTO' | 'AUDIO'; uri: string }>>({});
+  const [playing, setPlaying] = useState<string | null>(null);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const rec = useAudioRecorderState(recorder, 500);
   const [hasKey, setHasKey] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => { mediaRef.current = media; }, [media]);
 
   const load = useCallback(async () => {
     try {
@@ -45,6 +54,10 @@ export default function SafetyScreen() {
     }
   }, [invoicing]);
   useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useEffect(() => () => {
+    // Leaving the screen removes the opened copies.
+    for (const m of Object.values(mediaRef.current)) { try { new File(m.uri).delete(); } catch { /* already gone */ } }
+  }, []);
   useEffect(() => { if (numbers.length === 0) setNumbers([{ number: '112', label: 'All emergencies (police, fire, ambulance)' }]); }, [numbers.length]);
 
   async function act(fn: () => Promise<unknown>, fallback: string) {
@@ -74,7 +87,8 @@ export default function SafetyScreen() {
     else await Share.share({ message });
   }, 'Could not get your location.');
 
-  const addEntry = (kind: 'TEXT' | 'PHOTO', plain: Uint8Array) => act(async () => {
+  const addEntry = (kind: 'TEXT' | 'PHOTO' | 'AUDIO', plain: Uint8Array) => act(async () => {
+    if (!fitsEntry(plain.length)) throw new Error('That is too large to save. Try a shorter one.');
     const { key, created } = await ensureKey();
     if (created) setRecovery(recoveryCode(key));
     const sealed = await seal(key, plain, phoneVault);
@@ -92,13 +106,58 @@ export default function SafetyScreen() {
     await addEntry('PHOTO', bytes);
   }, 'Could not save the photo.');
 
+  // A voice note is recorded to a temporary file, sealed like any other entry, and the file is deleted straight after.
+  const toggleRecording = () => act(async () => {
+    if (!rec.isRecording) {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) throw new Error('Allow the microphone to record a voice note.');
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await recorder.prepareToRecordAsync();
+      recorder.record({ forDuration: MAX_VOICE_SECONDS });
+      return;
+    }
+    await recorder.stop();
+    await finishRecording();
+  }, 'Could not record.');
+
+  async function finishRecording() {
+    const uri = recorder.uri;
+    await setAudioModeAsync({ allowsRecording: false });
+    if (!uri) return;
+    const f = new File(uri);
+    const bytes = await f.bytes();
+    try { f.delete(); } catch { /* the cache is cleared by the system anyway */ }
+    await addEntry('AUDIO', bytes);
+  }
+
   const reveal = (i: Incident) => act(async () => {
     const key = await loadKey();
     if (!key) throw new Error('This phone does not have your key. Enter your recovery code below.');
     const r = await invoicing.incident(i.incidentId);
     const plain = open(key, r.incident.nonceB64, fromB64(r.cipherB64));
-    setShown((s) => ({ ...s, [i.incidentId]: i.kind === 'TEXT' ? bytesText(plain) : `Photo, ${Math.round(plain.length / 1024)} KB (opens in a later version)` }));
+    if (i.kind === 'TEXT') {
+      setShown((s) => ({ ...s, [i.incidentId]: bytesText(plain) }));
+      return;
+    }
+    // Photos and voice notes are opened into a temporary file that only this app can read, and removed when you leave this screen.
+    const f = new File(Paths.cache, `incident-${i.incidentId}.${i.kind === 'AUDIO' ? 'm4a' : 'jpg'}`);
+    if (f.exists) f.delete();
+    f.create();
+    f.write(plain);
+    setMedia((m) => ({ ...m, [i.incidentId]: { kind: i.kind === 'AUDIO' ? 'AUDIO' : 'PHOTO', uri: f.uri } }));
   }, 'Could not open this entry. The key may not match.');
+
+  const play = (id: string) => {
+    const m = media[id];
+    if (!m) return;
+    if (playing === id) { playerRef.current?.pause(); setPlaying(null); return; }
+    playerRef.current?.remove();
+    const p = createAudioPlayer({ uri: m.uri });
+    p.addListener('playbackStatusUpdate', (st) => { if (st.didJustFinish) setPlaying(null); });
+    playerRef.current = p;
+    p.play();
+    setPlaying(id);
+  };
 
   const useRecovery = () => act(async () => {
     const k = keyFromRecoveryCode(restore);
@@ -151,6 +210,7 @@ export default function SafetyScreen() {
         <Field label="What happened" value={entry} onChangeText={setEntry} multiline />
         <Button title="Save note" busy={busy} disabled={!entry.trim()} onPress={() => addEntry('TEXT', textBytes(entry.trim()))} />
         <Button title="Take a photo" secondary busy={busy} onPress={addPhoto} />
+        <Button title={recordingLabel(rec.durationMillis / 1000, rec.isRecording)} secondary={!rec.isRecording} busy={busy} onPress={toggleRecording} />
         {!hasKey ? (
           <>
             <Muted>This phone does not have your key. Enter the recovery code you wrote down to read older entries.</Muted>
@@ -164,7 +224,11 @@ export default function SafetyScreen() {
             <View key={i.incidentId} style={s.entry}>
               <Text style={s.sub}>{r.title}</Text>
               <Muted>{r.sub}</Muted>
-              {shown[i.incidentId] ? <Text style={s.body}>{shown[i.incidentId]}</Text> : <Button title="Open" secondary busy={busy} onPress={() => reveal(i)} />}
+              {shown[i.incidentId] ? <Text style={s.body}>{shown[i.incidentId]}</Text> : media[i.incidentId] ? (
+                media[i.incidentId]!.kind === 'PHOTO'
+                  ? <Image source={{ uri: media[i.incidentId]!.uri }} style={s.photo} resizeMode="contain" accessibilityLabel="Photo from the incident log" />
+                  : <Button title={playing === i.incidentId ? 'Stop' : 'Play voice note'} secondary onPress={() => play(i.incidentId)} />
+              ) : <Button title="Open" secondary busy={busy} onPress={() => reveal(i)} />}
               <Button title="Delete" secondary onPress={() => remove(i)} />
             </View>
           );
@@ -181,5 +245,6 @@ const s = StyleSheet.create({
   body: { color: colors.text, fontSize: 15, lineHeight: 21 },
   key: { borderWidth: 1, borderColor: colors.warn, borderRadius: radius.md, padding: space.md, gap: space.sm },
   keyText: { color: colors.warn, fontSize: 16, fontWeight: '700', letterSpacing: 1 },
+  photo: { width: '100%', height: 260, backgroundColor: colors.bg, borderRadius: radius.md },
   entry: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.sm, gap: space.sm },
 });

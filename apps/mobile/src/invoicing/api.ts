@@ -406,6 +406,7 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     addCommissionRule: (ws: string, r: CommissionRuleInput) => call<{ rule: CommissionRule }>('POST', `/workspaces/${ws}/commission-rules`, r).then((x) => x.rule),
     removeCommissionRule: (ws: string, id: string) => call<{ ok: boolean }>('DELETE', `/workspaces/${ws}/commission-rules/${id}`),
     gigCommission: (gigId: string) => call<GigCommission>('GET', `/gigs/${gigId}/commission`),
+    recalcCommission: (gigId: string) => call<{ lines: unknown[] }>('POST', `/gigs/${gigId}/commission/recalculate`),
     commissionStatement: (ws: string, from: string, to: string, kind: 'csv' | 'pdf') => download(`/workspaces/${ws}/commission-statement.${kind}?from=${from}&to=${to}`, `commission.${kind}`),
     bandRule: (ws: string, gigId?: string) => call<{ rule: BandRule }>('GET', `/workspaces/${ws}/band-rule${gigId ? `?gigId=${gigId}` : ''}`).then((r) => r.rule),
     saveBandRule: (ws: string, mode: SplitMode, fundBps: number, gigId?: string) => call<{ rule: BandRule }>('PUT', `/workspaces/${ws}/band-rule`, { mode, fundBps, ...(gigId ? { gigId } : {}) }).then((r) => r.rule),

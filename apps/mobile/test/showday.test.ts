@@ -82,3 +82,20 @@ describe('stage view wording', () => {
     expect(r.sub).toContain('Fingerprint abcdef012345');
   });
 });
+
+import { clock, fitsEntry, MAX_ENTRY_BYTES, MAX_VOICE_SECONDS, recordingLabel } from '../src/showday/viewmodel';
+
+describe('voice notes and photos in the incident log', () => {
+  it('keeps every sealed entry under what the server accepts', () => {
+    expect(fitsEntry(0)).toBe(false);
+    expect(fitsEntry(MAX_ENTRY_BYTES)).toBe(true);
+    expect(fitsEntry(MAX_ENTRY_BYTES + 1)).toBe(false);
+  });
+  it('shows a recording clock and stops at four minutes', () => {
+    expect(clock(7)).toBe('0:07');
+    expect(clock(205.9)).toBe('3:25');
+    expect(MAX_VOICE_SECONDS).toBe(240);
+    expect(recordingLabel(7, true)).toBe('Recording 0:07 of 4:00. Tap to stop.');
+    expect(recordingLabel(0, false)).toBe('Record a voice note');
+  });
+});

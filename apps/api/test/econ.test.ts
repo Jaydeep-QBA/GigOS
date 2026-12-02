@@ -33,6 +33,7 @@ async function setup() {
   const store = new MemoryEvidenceStore();
   const clock = { t: NOW };
   const profiles = new TaxProfileRepo(db, new SecretBox('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', 'a1b2c3d4e5f60718293a4b5c6d7e8f90'));
+  const told: { member: string; title: string; amountPaise: number; utr: string; settled: boolean }[] = [];
   const tokens = new TokenService(new MemoryRefreshStore(), { secret: 'a-very-long-signing-secret-for-tests-0123456789' });
   const finance = new FinanceRepo(db, store);
   const app = buildServer({
@@ -40,7 +41,7 @@ async function setup() {
     gigs: { gigs: new GigRepo(db), daySheets: new DaySheetRepo(db), tokens, now: () => clock.t },
     finance: { finance, tokens, now: () => clock.t },
     invoicing: { db, store, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, store, profiles, () => new Date(clock.t)), tokens, now: () => clock.t },
-    econ: { commission: new CommissionService(db), band: new BandService(db, (u, gid) => finance.pnl(u, gid)), tokens, now: () => clock.t },
+    econ: { commission: new CommissionService(db), band: new BandService(db, (u, gid) => finance.pnl(u, gid), async (member, info) => { told.push({ member, ...info }); }), tokens, now: () => clock.t },
   });
   const call = async (as: keyof typeof U, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown) => {
     const token = (await tokens.issue(U[as], clock.t)).accessToken;
@@ -48,7 +49,7 @@ async function setup() {
   };
   await call('meera', 'PUT', `/workspaces/${WB}/tax-profile`, profile);
   const client = (await call('meera', 'POST', `/workspaces/${WB}/clients`, { entityName: 'Percept Live', address: 'Lower Parel, Mumbai', gstin: g('27', 'AAACB8921K'), email: 'a@p.example', phone: '98200 01234' })).json().client.id as string;
-  return { pg, call, client };
+  return { pg, call, client, told };
 }
 type T = Awaited<ReturnType<typeof setup>>;
 
@@ -234,6 +235,8 @@ describe('band payouts (US-06.06, 06.07)', () => {
     const done = (await t.call('meera', 'POST', `/band-payout-lines/${id}/pay`, { utr: 'UTR100003', paidOn: '2026-12-14' })).json().line;
     expect(done).toMatchObject({ status: 'SETTLED', remainingPaise: 0, upiLink: null });
     expect(done.payments.map((p: { utr: string }) => p.utr)).toEqual(['UTR100001', 'UTR100003']);
+    // the member is told after each payment that was saved, and not for the ones that were refused
+    expect(t.told.map((x) => [x.member, x.amountPaise, x.utr, x.settled])).toEqual([[U.rohan, 4_000_000, 'UTR100001', false], [U.rohan, 6_000_000, 'UTR100003', true]]);
     const mine = (await t.call('rohan', 'GET', '/me/band-payouts')).json().payouts[0];
     expect(mine).toMatchObject({ status: 'SETTLED', paidPaise: 10_000_000 });
     expect(mine.payments).toHaveLength(2);
