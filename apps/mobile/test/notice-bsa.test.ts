@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createInvoicingApi, type EvidenceItem, type NoticeState } from '../src/invoicing/api';
-import { BSA_DISCLAIMER, evidenceView, noticeView } from '../src/invoicing/viewmodel';
+import { BSA_DISCLAIMER, evidenceView, noticeView, verifyMessage } from '../src/invoicing/viewmodel';
 
 const base: NoticeState = {
   eligible: { ok: true },
@@ -40,6 +40,23 @@ describe('court bundle picker (US-09.04)', () => {
     const rows = evidenceView(items, new Set(['b']));
     expect(rows[0]).toEqual({ id: 'a', title: 'Invoice · Pune Arena Afterparty', sub: '01 Dec 2026 · 50 KB · fingerprint 11111111…', on: false });
     expect(rows[1]).toMatchObject({ title: 'WhatsApp message', on: true, sub: '20 Nov 2026 · 1 KB · fingerprint 22222222…' });
+  });
+  it('shows India time, the lock and the last check, and explains a failed check', () => {
+    const row = evidenceView([{ ...items[0]!, receivedAtIst: '01 Dec 2026 10:30 am IST', worm: true, lastCheck: 'MISMATCH' }], new Set())[0]!;
+    expect(row.sub).toBe('01 Dec 2026 10:30 am IST · 50 KB · fingerprint 11111111… · locked · CHECK FAILED');
+    expect(verifyMessage({ result: 'MATCH', incident: false }).ok).toBe(true);
+    expect(verifyMessage({ result: 'MISMATCH', incident: true })).toMatchObject({ ok: false, text: expect.stringMatching(/does NOT match/) });
+  });
+  it('asks the server for filtered lists and verifies one file', async () => {
+    const calls: string[] = [];
+    const fetchImpl = (async (url: string, init: { method?: string }) => {
+      calls.push(`${init.method} ${url}`);
+      return { status: 200, headers: { get: () => null }, json: async () => ({ items: [], result: 'MATCH' }) };
+    }) as never;
+    const api = createInvoicingApi('http://api', async () => 't', fetchImpl);
+    await api.evidence('w1', { channel: 'EMAIL', from: '2026-12-01' });
+    await api.verifyEvidence('w1', 'a1');
+    expect(calls).toEqual(['GET http://api/workspaces/w1/evidence?channel=EMAIL&from=2026-12-01', 'POST http://api/workspaces/w1/evidence/a1/verify']);
   });
   it('keeps the advocate warning in the screen text', () => {
     expect(BSA_DISCLAIMER).toMatch(/Part B .* practising advocate/);

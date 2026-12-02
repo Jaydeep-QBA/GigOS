@@ -59,8 +59,15 @@ export interface EvidenceItem {
   sizeBytes: number;
   sha256: string;
   receivedAt: string;
+  receivedAtIst?: string;
   gigTitle: string | null;
+  worm?: boolean;
+  lastCheck?: 'MATCH' | 'MISMATCH' | 'UNREADABLE' | null;
 }
+
+export interface EvidenceFilter { gigId?: string; clientId?: string; channel?: string; from?: string; to?: string }
+
+export interface EvidenceCheck { result: 'MATCH' | 'MISMATCH' | 'UNREADABLE'; expected: string; actual: string | null; incident: boolean }
 
 export interface Gstr1Summary {
   period: { kind: 'MONTH' | 'QUARTER'; fp: string; from: string; to: string } | null;

@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { serverMessage, type EvidenceItem } from '../../src/invoicing/api';
 import { shareBytes } from '../../src/invoicing/share';
-import { BSA_DISCLAIMER, evidenceView } from '../../src/invoicing/viewmodel';
+import { BSA_DISCLAIMER, EVIDENCE_CHANNELS, evidenceView, verifyMessage } from '../../src/invoicing/viewmodel';
 import { colors, radius, space } from '../../src/theme';
 import { Button, ErrorText, Muted, Title } from '../../src/ui/kit';
 
@@ -17,12 +17,25 @@ export default function EvidenceScreen() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [channel, setChannel] = useState('');
 
   useFocusEffect(
     useCallback(() => {
-      invoicing.evidence(workspaceId).then(setItems).catch((e) => setError(serverMessage(e, 'Could not load your records.')));
-    }, [invoicing, workspaceId]),
+      invoicing.evidence(workspaceId, channel ? { channel } : {}).then(setItems).catch((e) => setError(serverMessage(e, 'Could not load your records.')));
+    }, [invoicing, workspaceId, channel]),
   );
+
+  async function verify(id: string) {
+    setError(null);
+    try {
+      const m = verifyMessage(await invoicing.verifyEvidence(workspaceId, id));
+      setDone(m.ok ? m.text : null);
+      if (!m.ok) setError(m.text);
+      setItems(await invoicing.evidence(workspaceId, channel ? { channel } : {}));
+    } catch (e) {
+      setError(serverMessage(e, 'Could not verify this record.'));
+    }
+  }
 
   function toggle(id: string) {
     const n = new Set(picked);
@@ -53,6 +66,13 @@ export default function EvidenceScreen() {
       <Muted>Choose up to 50 records. You get the original files, a list of their fingerprints, and a certificate with Part A filled in.</Muted>
       <Text style={{ color: colors.warn }}>{BSA_DISCLAIMER}</Text>
       <ErrorText>{error}</ErrorText>
+      <View style={s.row}>
+        {EVIDENCE_CHANNELS.map(([k, label]) => (
+          <Pressable key={k} accessibilityRole="button" onPress={() => setChannel(k)}>
+            <Text style={{ color: channel === k ? colors.accent : colors.textMuted, fontWeight: '700' }}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
       {items && rows.length === 0 ? <Muted>Nothing in your records yet.</Muted> : null}
       {rows.map((r) => (
         <Pressable key={r.id} accessibilityRole="checkbox" accessibilityState={{ checked: r.on }} onPress={() => toggle(r.id)} style={[s.card, r.on ? { borderColor: colors.accent } : null]}>
@@ -61,6 +81,9 @@ export default function EvidenceScreen() {
             <Text style={{ color: colors.accent, fontWeight: '800' }}>{r.on ? '✓' : ''}</Text>
           </View>
           <Muted>{r.sub}</Muted>
+          <Pressable accessibilityRole="button" onPress={() => void verify(r.id)}>
+            <Text style={{ color: colors.accent, fontWeight: '700' }}>Verify this file</Text>
+          </Pressable>
         </Pressable>
       ))}
       {done ? <Text style={{ color: colors.ok }}>{done}</Text> : null}

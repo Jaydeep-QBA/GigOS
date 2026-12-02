@@ -15,8 +15,17 @@ export interface EvidenceListItem {
   sizeBytes: number;
   sha256: string;
   receivedAt: string;
+  receivedAtIst: string;
   gigTitle: string | null;
+  /** Stored write-once, so it can never have been changed. */
+  worm: boolean;
+  lastCheck: 'MATCH' | 'MISMATCH' | 'UNREADABLE' | null;
 }
+
+export interface EvidenceFilter { gigId?: string; clientId?: string; channel?: string; from?: string; to?: string }
+
+/** The India calendar date of a UTC instant. */
+const istDate = (iso: string): string => new Date(new Date(iso).getTime() + 19_800_000).toISOString().slice(0, 10);
 
 interface Row {
   id: string; channel: string; key: string; sha: string; type: string | null; size: string | null; meta: Record<string, unknown>; webhook: string | null; at: string; region: string; approval: string; gig: string | null;
@@ -32,12 +41,43 @@ const kindOf = (r: Row) => (typeof r.meta['kind'] === 'string' ? (r.meta['kind']
 export class BsaService {
   constructor(private readonly db: Db, private readonly store: EvidenceStore, private readonly now: () => Date = () => new Date()) {}
 
-  list(userId: string, wsId: string): Promise<{ items: EvidenceListItem[] }> {
+  list(userId: string, wsId: string, f: EvidenceFilter = {}): Promise<{ items: EvidenceListItem[] }> {
     return this.db.asUser(userId, async (tx) => {
       if (!(await tx.query<{ ok: boolean }>(`SELECT app.can_manage($1) AS ok`, [wsId])).rows[0]?.ok) throw new WsError('FORBIDDEN');
-      const r = await tx.query<Row>(`${ROWS} WHERE e.workspace_id = $1 ORDER BY e.ingested_at_utc DESC LIMIT 200`, [wsId]);
-      return { items: r.rows.map((x) => ({ id: x.id, kind: kindOf(x), sourceChannel: x.channel, contentType: x.type, sizeBytes: Number(x.size ?? 0), sha256: x.sha, receivedAt: x.at, gigTitle: x.gig })) };
+      const params: unknown[] = [wsId];
+      const where = ['e.workspace_id = $1'];
+      const add = (sql: string, v: unknown) => { params.push(v); where.push(sql.replace('?', `$${params.length}`)); };
+      if (f.gigId) add('e.gig_id = ?::uuid', f.gigId);
+      if (f.clientId) add('g.client_id = ?::uuid', f.clientId);
+      if (f.channel) add('e.source_channel = ?', f.channel);
+      if (f.from) add("(e.ingested_at_utc AT TIME ZONE 'Asia/Kolkata')::date >= ?::date", f.from);
+      if (f.to) add("(e.ingested_at_utc AT TIME ZONE 'Asia/Kolkata')::date <= ?::date", f.to);
+      const r = await tx.query<Row & { last: string | null }>(
+        `SELECT x.*, (SELECT c.result FROM evidence_checks c WHERE c.artifact_id = x.id ORDER BY c.seq DESC LIMIT 1) AS last FROM (${ROWS} WHERE ${where.join(' AND ')}) x ORDER BY x.at DESC LIMIT 200`, params);
+      return { items: r.rows.map((x) => ({ id: x.id, kind: kindOf(x), sourceChannel: x.channel, contentType: x.type, sizeBytes: Number(x.size ?? 0), sha256: x.sha, receivedAt: x.at, receivedAtIst: `${formatDateIN(istDate(x.at))} ${formatTimeIST(x.at)} IST`, gigTitle: x.gig, worm: true, lastCheck: x.last as EvidenceListItem['lastCheck'] })) };
     }).catch(mapDbError);
+  }
+
+  /** Re-hash the stored object. A mismatch or unreadable object is recorded as a P1 incident (US-09.03). */
+  async verify(userId: string, wsId: string, artifactId: string): Promise<{ result: 'MATCH' | 'MISMATCH' | 'UNREADABLE'; expected: string; actual: string | null; incident: boolean }> {
+    if (!UUID.test(artifactId)) throw new WsError('NOT_FOUND');
+    const row = await this.db.asUser(userId, async (tx) => {
+      if (!(await tx.query<{ ok: boolean }>(`SELECT app.can_manage($1) AS ok`, [wsId])).rows[0]?.ok) throw new WsError('FORBIDDEN');
+      const r = await tx.query<Row>(`${ROWS} WHERE e.workspace_id = $1 AND e.artifact_id = $2`, [wsId, artifactId]);
+      if (!r.rows[0]) throw new WsError('NOT_FOUND');
+      return r.rows[0];
+    }).catch(mapDbError);
+    let actual: string | null = null;
+    try {
+      actual = sha256Hex(await this.store.get(row.key));
+    } catch {
+      actual = null;
+    }
+    const result = actual === null ? 'UNREADABLE' : actual === row.sha ? 'MATCH' : 'MISMATCH';
+    await this.db.asUser(userId, (tx) =>
+      tx.query(`INSERT INTO evidence_checks (workspace_id, artifact_id, checked_by, checked_at, result, expected_sha, actual_sha, severity) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [wsId, artifactId, userId, this.now().toISOString(), result, row.sha, actual, result === 'MATCH' ? null : 'P1']),
+    ).catch(mapDbError);
+    return { result, expected: row.sha, actual, incident: result !== 'MATCH' };
   }
 
   async bundle(userId: string, wsId: string, ids: string[]): Promise<{ bytes: Uint8Array; sha256: string; name: string }> {

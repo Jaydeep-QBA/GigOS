@@ -1,5 +1,5 @@
 import { ApiError, createHttp, type FetchLike } from '../auth/api';
-import type { Delivery, EvidenceItem, GatewayEvent, Gstr1Summary, NoticeState, PaymentLinkState, SendNowState, UpiState } from './notice-types';
+import type { Delivery, EvidenceCheck, EvidenceFilter, EvidenceItem, GatewayEvent, Gstr1Summary, NoticeState, PaymentLinkState, SendNowState, UpiState } from './notice-types';
 import type { TdsImportResult, TdsLedger } from './tds-types';
 
 export type * from './tds-types';
@@ -357,7 +357,11 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     bsaBundle,
     notice: (invoiceId: string) => call<NoticeState>('GET', `/invoices/${invoiceId}/notice`),
     sendNotice: (invoiceId: string, p: { channel: 'EMAIL' | 'WHATSAPP'; subject?: string; body?: string }) => call<{ status: 'SENT'; sha256: string }>('POST', `/invoices/${invoiceId}/notice`, { ...p, confirm: true }),
-    evidence: (ws: string) => call<{ items: EvidenceItem[] }>('GET', `/workspaces/${ws}/evidence`).then((r) => r.items),
+    evidence: (ws: string, filter: EvidenceFilter = {}) => {
+      const q = Object.entries(filter).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&');
+      return call<{ items: EvidenceItem[] }>('GET', `/workspaces/${ws}/evidence${q ? `?${q}` : ''}`).then((r) => r.items);
+    },
+    verifyEvidence: (ws: string, id: string) => call<EvidenceCheck>('POST', `/workspaces/${ws}/evidence/${id}/verify`, {}),
     tdsCsv,
     myData,
     privacy: () => call<PrivacyState>('GET', '/me/privacy'),

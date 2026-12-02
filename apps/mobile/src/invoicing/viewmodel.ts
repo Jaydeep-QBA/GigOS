@@ -347,10 +347,25 @@ export function evidenceView(items: EvidenceItem[], picked: ReadonlySet<string>)
   return items.map((i) => ({
     id: i.id,
     title: `${KIND_WORDS[i.kind] ?? i.kind}${i.gigTitle ? ` · ${i.gigTitle}` : ''}`,
-    sub: `${formatDateIN(i.receivedAt.slice(0, 10))} · ${Math.max(1, Math.round(i.sizeBytes / 1024))} KB · fingerprint ${i.sha256.slice(0, 8)}…`,
+    sub: `${i.receivedAtIst ?? formatDateIN(i.receivedAt.slice(0, 10))} · ${Math.max(1, Math.round(i.sizeBytes / 1024))} KB · fingerprint ${i.sha256.slice(0, 8)}…${i.worm ? ' · locked' : ''}${i.lastCheck ? ` · ${CHECK_WORDS[i.lastCheck]}` : ''}`,
     on: picked.has(i.id),
   }));
 }
+
+const CHECK_WORDS = { MATCH: 'checked, matches', MISMATCH: 'CHECK FAILED', UNREADABLE: 'file could not be read' } as const;
+
+/** What to tell the person after they tap Verify (US-09.03). */
+export function verifyMessage(r: { result: keyof typeof CHECK_WORDS; incident: boolean }): { text: string; ok: boolean } {
+  if (r.result === 'MATCH') return { text: 'Verified: the stored file is exactly what was received.', ok: true };
+  return {
+    text: r.result === 'MISMATCH'
+      ? 'The stored file does NOT match its fingerprint. We have logged this as a serious incident. Do not rely on this record and contact support.'
+      : 'The stored file could not be read. We have logged this as a serious incident. Contact support.',
+    ok: false,
+  };
+}
+
+export const EVIDENCE_CHANNELS = [['', 'All'], ['WHATSAPP', 'WhatsApp'], ['EMAIL', 'Email'], ['APP', 'App'], ['PICKER', 'Upload'], ['MAGIC_LINK', 'Link']] as const;
 
 export const BSA_DISCLAIMER = 'Part B of the certificate is left blank. It must be reviewed and signed by a practising advocate or a qualified expert before it goes to any court. StageLedger does not give legal advice.';
 

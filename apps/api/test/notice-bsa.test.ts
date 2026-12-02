@@ -207,6 +207,40 @@ describe('BSA s.63(4)(c) bundle (US-09.04)', () => {
     expect((await t.call('rohan', 'GET', `/workspaces/${WB}/evidence`)).statusCode).toBe(403);
     expect((await t.call('ca', 'GET', `/workspaces/${WB}/evidence`)).statusCode).toBe(403);
   });
+  it('filters the ledger and shows India time, write-once status and the last check', async () => {
+    const t = await setup();
+    const { list } = await vault(t);
+    const all = (await t.call('meera', 'GET', `/workspaces/${WB}/evidence`)).json().items as { receivedAtIst: string; worm: boolean; lastCheck: string | null }[];
+    expect(all[0]!.receivedAtIst).toMatch(/IST$/);
+    expect(all.every((x) => x.worm && x.lastCheck === null)).toBe(true);
+    const one = (await t.call('meera', 'GET', `/workspaces/${WB}/evidence?channel=APP`)).json().items as unknown[];
+    expect(one.length).toBeGreaterThan(0);
+    expect((await t.call('meera', 'GET', `/workspaces/${WB}/evidence?channel=EMAIL`)).json().items).toEqual([]);
+    expect((await t.call('meera', 'GET', `/workspaces/${WB}/evidence?from=2030-01-01`)).json().items).toEqual([]);
+    expect((await t.call('meera', 'GET', `/workspaces/${WB}/evidence?to=2020-01-01`)).json().items).toEqual([]);
+    expect((await t.call('meera', 'GET', `/workspaces/${WB}/evidence?gigId=00000000-0000-4000-8000-000000000999`)).json().items).toEqual([]);
+    expect((await t.call('meera', 'GET', `/workspaces/${WB}/evidence?from=yesterday`)).statusCode).toBe(400);
+    expect(list.length).toBe(all.length);
+  });
+  it('verifies a stored file by re-hashing it, and records a P1 incident when it no longer matches', async () => {
+    const t = await setup();
+    const { list } = await vault(t);
+    const cert = list.find((x) => x.kind === 'UDYAM_CERTIFICATE')!;
+    const ok = await t.call('meera', 'POST', `/workspaces/${WB}/evidence/${cert.id}/verify`, {});
+    expect(ok.json()).toMatchObject({ result: 'MATCH', expected: cert.sha256, actual: cert.sha256, incident: false });
+    t.store.objects.set(`udyam/${WB}/${cert.sha256}.pdf`, Buffer.from('%PDF-1.4\ntampered'));
+    const bad = await t.call('meera', 'POST', `/workspaces/${WB}/evidence/${cert.id}/verify`, {});
+    expect(bad.json()).toMatchObject({ result: 'MISMATCH', incident: true });
+    t.store.objects.delete(`udyam/${WB}/${cert.sha256}.pdf`);
+    expect((await t.call('meera', 'POST', `/workspaces/${WB}/evidence/${cert.id}/verify`, {})).json().result).toBe('UNREADABLE');
+    const rows = (await t.pg.query<{ result: string; severity: string | null }>(`SELECT result, severity FROM evidence_checks ORDER BY seq`)).rows;
+    expect(rows.map((r) => r.result)).toEqual(['MATCH', 'MISMATCH', 'UNREADABLE']);
+    expect(rows.map((r) => r.severity)).toEqual([null, 'P1', 'P1']);
+    const shown = (await t.call('meera', 'GET', `/workspaces/${WB}/evidence`)).json().items as { id: string; lastCheck: string }[];
+    expect(shown.find((x) => x.id === cert.id)!.lastCheck).toBe('UNREADABLE');
+    expect((await t.call('rohan', 'POST', `/workspaces/${WB}/evidence/${cert.id}/verify`, {})).statusCode).toBe(403);
+    expect((await t.call('meera', 'POST', `/workspaces/${WB}/evidence/00000000-0000-4000-8000-000000000999/verify`, {})).statusCode).toBe(404);
+  });
   it('builds a ZIP of raw files, a manifest and a certificate with Part A filled and Part B blank, then logs its hash', async () => {
     const t = await setup();
     const { list } = await vault(t);

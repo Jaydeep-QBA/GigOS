@@ -248,7 +248,13 @@ export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps):
 
   // Evidence list and the BSA s.63(4)(c) certificate bundle (US-09.04).
   const bsa = new BsaService(d.db, d.store, dateNow);
-  app.get('/workspaces/:id/evidence', (req, reply) => guarded(req, reply, (u) => bsa.list(u, param(req))));
+  app.get('/workspaces/:id/evidence', (req, reply) =>
+    guarded(req, reply, (u) => {
+      const q = z.object({ gigId: z.string().uuid().optional(), clientId: z.string().uuid().optional(), channel: z.enum(['WHATSAPP', 'EMAIL', 'PICKER', 'APP', 'MAGIC_LINK']).optional(), from: z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/).optional(), to: z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/).optional() }).parse(req.query);
+      return bsa.list(u, param(req), q);
+    }),
+  );
+  app.post('/workspaces/:id/evidence/:artifactId/verify', (req, reply) => guarded(req, reply, (u) => bsa.verify(u, param(req), (req.params as { artifactId: string }).artifactId)));
   app.post('/workspaces/:id/bsa-bundle', (req, reply) =>
     guarded(req, reply, async (u) => {
       const b = z.object({ artifactIds: z.array(z.string()).min(1).max(50) }).parse(req.body);
