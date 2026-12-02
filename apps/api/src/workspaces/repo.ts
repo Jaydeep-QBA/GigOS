@@ -1,4 +1,5 @@
 import type { Db } from '../auth/users.js';
+import { noteRlsViolation } from '../ops/metrics.js';
 
 export type WsErrorCode =
   | 'NOT_FOUND'
@@ -28,7 +29,10 @@ export function mapDbError(e: unknown): never {
   if (/one_pending_invite/.test(m)) throw new WsError('DUPLICATE_INVITE', 'That number already has a pending invitation');
   if (/INVITE_INVALID/.test(m)) throw new WsError('INVITE_INVALID', 'This invitation is not available');
   if (/gig_lineup_splits_gig_id_user_id_role_label_key/.test(m)) throw new WsError('DUPLICATE', 'Already on this gig in that role');
-  if (/row-level security|permission denied|RECEIPT_FORBIDDEN/i.test(m)) throw new WsError('FORBIDDEN');
+  if (/row-level security|permission denied|RECEIPT_FORBIDDEN/i.test(m)) {
+    if (/row-level security/i.test(m)) noteRlsViolation();
+    throw new WsError('FORBIDDEN');
+  }
   throw e;
 }
 

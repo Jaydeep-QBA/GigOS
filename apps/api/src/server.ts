@@ -8,6 +8,8 @@ import { registerEconRoutes, type EconDeps } from './finance/econ-routes.js';
 import { registerAgencyRoutes, type AgencyDeps } from './agency/routes.js';
 import { registerAdvanceRoutes, type AdvanceDeps } from './advance/routes.js';
 import { registerShowDayRoutes, type ShowDayDeps } from './showday/routes.js';
+import { registerSyncRoutes, type SyncDeps } from './sync/routes.js';
+import { registerOpsRoutes, type OpsDeps } from './ops/metrics.js';
 import { registerNoticeRoutes } from './privacy/notice.js';
 import { registerPlanRoutes, type PlanDeps } from './plans/routes.js';
 import { registerSubRoutes, type SubDeps } from './subs/routes.js';
@@ -60,6 +62,8 @@ export interface ServerDeps {
   showDay?: ShowDayDeps;
   subs?: SubDeps;
   plans?: PlanDeps;
+  ops?: OpsDeps;
+  sync?: SyncDeps;
   /** The published address non-users can write to about their details (US-01.07). */
   privacyContact?: string | null;
 }
@@ -90,6 +94,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
 
   app.get('/health', async () => ({ ok: true }));
+  if (deps.ops) registerOpsRoutes(app, deps.ops);
+  if (deps.sync) registerSyncRoutes(app, deps.sync);
   if (deps.auth) registerAuthRoutes(app, deps.auth);
   if (deps.gigs) registerGigRoutes(app, deps.gigs);
   if (deps.devices) registerDeviceRoutes(app, deps.devices);

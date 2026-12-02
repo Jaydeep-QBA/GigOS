@@ -19,6 +19,8 @@ import { InvoiceService } from './invoicing/service.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
 import { PlanService } from './plans/service.js';
+import { SyncService } from './sync/service.js';
+import { Metrics } from './ops/metrics.js';
 import { withPrivacyNotice } from './privacy/notice.js';
 import { SubService } from './subs/service.js';
 import { RazorpayLinks } from './invoicing/payment-link.js';
@@ -104,6 +106,8 @@ const app = buildServer({
   advance: { riders: new RiderService(db, evidenceStore), advance: new AdvanceService(db, evidenceStore, otp, gigRepo, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret'), inbox: new ReviewInbox(db, evidenceStore), tokens },
   subs: { subs: subService, tokens },
   plans: { plans: planService, tokens },
+  sync: { sync: new SyncService(db, gigRepo, new DaySheetRepo(db)), tokens },
+  ops: { metrics: new Metrics(), db, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
   privacyContact: process.env['PRIVACY_CONTACT_EMAIL'] ?? null,
   showDay: { drift: new DriftService(db, gigRepo), safety: new SafetyService(db, evidenceStore), tokens },
   privacy: { privacy, tokens, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },

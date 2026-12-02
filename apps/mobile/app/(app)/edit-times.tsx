@@ -1,6 +1,8 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ScrollView } from 'react-native';
+import { Alert, ScrollView } from 'react-native';
+import { syncQueue } from '../../src/sync/store';
+import type { EditPatchInput } from '../../src/sync/queue';
 import { ApiError } from '../../src/auth/api';
 import { useAuth } from '../../src/auth/AuthProvider';
 import type { Gig } from '../../src/calendar/gigs-api';
@@ -17,6 +19,7 @@ export default function EditTimesScreen() {
   const [errors, setErrors] = useState<EditErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [baseVersion, setBaseVersion] = useState(1);
   const set = <K extends keyof EditForm>(k: K, v: string) => setForm((f) => (f ? { ...f, [k]: v } : f));
 
   useEffect(() => {
@@ -24,6 +27,7 @@ export default function EditTimesScreen() {
       .daySheet(gigId)
       .then((s) => {
         setGig(s.gig);
+        setBaseVersion(s.version);
         setForm(formFromGig(s.gig));
       })
       .catch(() => setError('Could not load this gig. Check your connection.'));
@@ -41,7 +45,17 @@ export default function EditTimesScreen() {
       await api.update(gig.id, r.patch);
       router.back();
     } catch (e) {
-      setError(e instanceof ApiError && e.code === 'FORBIDDEN' ? 'Only the bandleader can edit this gig.' : e instanceof ApiError && e.code === 'NETWORK' ? 'No internet connection.' : 'The changes could not be saved.');
+      if (e instanceof ApiError && e.code === 'NETWORK') {
+        // No signal: keep the change on the phone and send it when we are back online (US-00.07).
+        await syncQueue.enqueue(
+          { kind: 'GIG_EDIT', gigId: gig.id, baseVersion, patch: r.patch as EditPatchInput, baseNotes: { hospitalityNotes: gig.hospitalityNotes ?? null, dressCode: gig.dressCode ?? null } },
+          gig.title,
+        );
+        Alert.alert('Saved on this phone', 'There is no internet right now. We will send this change as soon as you are back online.');
+        router.back();
+        return;
+      }
+      setError(e instanceof ApiError && e.code === 'FORBIDDEN' ? 'Only the bandleader can edit this gig.' : 'The changes could not be saved.');
     } finally {
       setBusy(false);
     }

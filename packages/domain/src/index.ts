@@ -26,3 +26,5 @@ export * from './agency.js';
 export * from './drift.js';
 export * from './safety.js';
 export * from './plans.js';
+export * from './observability.js';
+export * from './sync.js';

@@ -1,6 +1,8 @@
 import * as Notifications from 'expo-notifications';
 import { Tabs, useRouter } from 'expo-router';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSyncRunner } from '../../src/sync/useSync';
+import { badgeText } from '../../src/sync/viewmodel';
 import { Pressable, Text } from 'react-native';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { registerThisDevice, unregisterThisDevice } from '../../src/notify/push';
@@ -28,6 +30,16 @@ export default function AppLayout() {
     router.push({ pathname: '/daysheet', params: { gigId } });
   }, [response, router]);
 
+  // Writes made with no signal wait on the phone and are sent as soon as we are online (US-00.07).
+  const [toast, setToast] = useState<string | null>(null);
+  const sync = useSyncRunner(setToast);
+  const badge = badgeText(sync.pending, sync.attention);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
   async function signOut() {
     await unregisterThisDevice(http).catch(() => undefined); // so the next person on this phone does not get these alerts
     await session.signOut();
@@ -43,6 +55,14 @@ export default function AppLayout() {
         tabBarInactiveTintColor: colors.textMuted,
         tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
         tabBarIcon: () => null,
+        headerLeft: () => {
+          const text = badge ?? toast;
+          return text ? (
+            <Pressable onPress={() => router.push('/sync')} accessibilityRole="button" accessibilityLabel="Pending sync" style={{ paddingHorizontal: 16 }}>
+              <Text style={{ color: sync.attention ? colors.danger : colors.accent, fontWeight: '600', fontSize: 12 }}>{text}</Text>
+            </Pressable>
+          ) : null;
+        },
         headerRight: () => (
           <Pressable onPress={() => void signOut()} accessibilityRole="button" accessibilityLabel="Sign out" style={{ paddingHorizontal: 16 }}>
             <Text style={{ color: colors.textMuted, fontWeight: '600' }}>Sign out</Text>
@@ -86,7 +106,8 @@ export default function AppLayout() {
       <Tabs.Screen name="discography" options={{ href: null, title: 'My discography' }} />
       <Tabs.Screen name="privacy" options={{ href: null, title: 'Privacy and my data' }} />
       <Tabs.Screen name="gateway-events" options={{ href: null, title: 'Online payments to check' }} />
-      <Tabs.Screen name="gstr1" options={{ href: null, title: 'GSTR-1 for my CA' }} />
+      <Tabs.Screen name="sync" options={{ href: null, title: 'Pending sync' }} />
+      <Tabs.Screen name="gstr1"options={{ href: null, title: 'GSTR-1 for my CA' }} />
     </Tabs>
   );
 }

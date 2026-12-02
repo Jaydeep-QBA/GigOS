@@ -135,6 +135,11 @@ export interface NewGigPayload {
   overrideReason?: string;
 }
 
+export type SyncResult =
+  | { opId: string; status: 'APPLIED'; duplicate?: boolean }
+  | { opId: string; status: 'CONFLICT'; currentVersion: number; conflicts: { field: string; label: string; before: string | null; theirs: string | null; mine: string | null }[] }
+  | { opId: string; status: 'REJECTED'; message: string };
+
 export function createGigsApi(baseUrl: string, getToken: () => Promise<string | null>, fetchImpl?: FetchLike) {
   const call = createHttp(baseUrl, fetchImpl, getToken);
   return {
@@ -147,6 +152,7 @@ export function createGigsApi(baseUrl: string, getToken: () => Promise<string | 
     daySheet: (id: string) => call<DaySheet>('GET', `/gigs/${id}/daysheet`),
     acknowledge: (id: string) => call<{ version: number }>('POST', `/gigs/${id}/ack`),
     update: (id: string, patch: EditPatch) => call<{ gig: Gig }>('PATCH', `/gigs/${id}`, patch).then((r) => r.gig),
+    syncWrites: (ops: Record<string, unknown>[]) => call<{ results: SyncResult[] }>('POST', '/sync/writes', { ops }).then((r) => r.results),
     addBlackout: (startsAt: string, endsAt: string, reason?: string) => call<{ blackout: { id: string } }>('POST', '/blackouts', { startsAt, endsAt, reason }),
     challengeDraft: (id: string) => call<{ text: string; responseWindowHours: number }>('GET', `/gigs/${id}/challenge-draft`),
   };

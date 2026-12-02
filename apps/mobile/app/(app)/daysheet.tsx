@@ -3,6 +3,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError } from '../../src/auth/api';
+import { syncQueue } from '../../src/sync/store';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { shareBytes } from '../../src/invoicing/share';
 import type { DaySheet, Gig } from '../../src/calendar/gigs-api';
@@ -69,7 +70,13 @@ export default function DaySheetScreen() {
       await api.acknowledge(sheet.gig.id);
       await load(sheet.gig.id);
     } catch (e) {
-      setError(e instanceof ApiError && e.code === 'NETWORK' ? 'No internet connection. Try again when you are back online.' : 'Could not record that. Please try again.');
+      if (e instanceof ApiError && e.code === 'NETWORK') {
+        // Acknowledging twice is one acknowledgement, so it is safe to queue and send later.
+        await syncQueue.enqueue({ kind: 'ACK', gigId: sheet.gig.id }, sheet.gig.title);
+        setError('Saved on this phone. We will record that you have seen this when you are back online.');
+      } else {
+        setError('Could not record that. Please try again.');
+      }
     } finally {
       setAcking(false);
     }
