@@ -1,5 +1,5 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReminderState, TaxStatus } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem } from './api';
 
 export interface OdrView {
   blocked: { reason: string; needsCertificate: boolean } | null;
@@ -167,4 +167,94 @@ export function reminderView(r: ReminderState, invoiceLive: boolean): ReminderVi
     }),
     invoiceSwitch: r.enabled ? 'Pause reminders for this invoice' : 'Resume reminders for this invoice',
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// TDS ledger and 26AS import (US-08.03, US-08.04)
+// ---------------------------------------------------------------------------------------------------------
+
+const RECON_WORDS: Record<ReconStatus, string> = {
+  PENDING: 'Not yet checked',
+  MATCHED: 'Matches 26AS',
+  MISSING_IN_26AS: 'Missing in 26AS',
+  MISMATCH: 'Differs from 26AS',
+  TIMING_LAG: 'In a different year',
+};
+const RECON_TONE: Record<ReconStatus, 'ok' | 'warn' | 'danger' | 'muted'> = { PENDING: 'muted', MATCHED: 'ok', MISSING_IN_26AS: 'danger', MISMATCH: 'warn', TIMING_LAG: 'warn' };
+
+export interface TdsLedgerView {
+  empty: boolean;
+  summary: string;
+  lastImport: string | null;
+  years: {
+    fy: string;
+    title: string;
+    quarters: { title: string; deductors: { title: string; sub: string; lines: { id: string; invoiceId: string; label: string; amounts: string; status: string; tone: 'ok' | 'warn' | 'danger' | 'muted'; note: string | null }[] }[] }[];
+  }[];
+}
+
+export function tdsLedgerView(l: TdsLedger): TdsLedgerView {
+  const t = (x: { expectedPaise: number; deductedPaise: number; in26asPaise: number }) =>
+    `Expected ${formatINR(x.expectedPaise)} · Deducted ${formatINR(x.deductedPaise)} · In 26AS ${formatINR(x.in26asPaise)}`;
+  return {
+    empty: l.fys.length === 0,
+    summary: t(l.totals),
+    lastImport: l.lastImport ? `Last 26AS check: FY ${l.lastImport.fy}, ${l.lastImport.entries} entries, ${formatDateIN(l.lastImport.at.slice(0, 10))}` : null,
+    years: l.fys.map((f) => ({
+      fy: f.fy,
+      title: `FY ${f.fy}`,
+      quarters: f.quarters.map((q) => ({
+        title: `${q.quarter} · ${t(q.totals)}`,
+        deductors: q.deductors.map((d) => ({
+          title: `${d.name} · TAN ${d.tan}`,
+          sub: t(d.totals),
+          lines: d.lines.map((x) => ({
+            id: x.id,
+            invoiceId: x.invoiceId,
+            label: `${x.invoiceNumber} · ${formatDateIN(x.invoiceDate)}`,
+            amounts: `${formatINR(x.deductedPaise || x.expectedPaise)}${x.deductedPaise ? ' deducted' : ' expected'}${x.in26asPaise === null ? '' : ` · ${formatINR(x.in26asPaise)} in 26AS`}`,
+            status: RECON_WORDS[x.status],
+            tone: RECON_TONE[x.status],
+            note: x.note,
+          })),
+        })),
+      })),
+    })),
+  };
+}
+
+export interface ImportView {
+  headline: string;
+  tone: 'ok' | 'warn';
+  buckets: { key: 'missing' | 'mismatch' | 'lag'; title: string; help: string; items: { id: string; text: string; note: string | null; draft: TdsReconItem['draft'] | null }[] }[];
+  unclaimed: string[];
+  skipped: string | null;
+}
+
+export function importView(r: TdsImportResult): ImportView {
+  const item = (i: TdsReconItem) => ({
+    id: i.ledgerId,
+    text: `${i.client} · ${i.invoiceNumber} · ${i.quarter} · ${i.in26asPaise === null ? `${formatINR(i.deductedPaise)} deducted` : `${formatINR(i.deductedPaise || i.expectedPaise)} in your ledger, ${formatINR(i.in26asPaise)} in 26AS`}`,
+    note: i.note,
+    draft: i.draft ?? null,
+  });
+  const buckets: ImportView['buckets'] = [
+    { key: 'missing' as const, title: 'Deducted but missing in 26AS', help: 'The client took this TDS from you, but it is not in your 26AS. Ask them to file or correct their TDS return and send Form 16A.', items: r.missingIn26as.map(item) },
+    { key: 'mismatch' as const, title: 'Amount or section differs', help: 'Both sides have an entry, but the figures do not agree. Check the invoice and ask the client to correct the return.', items: r.mismatched.map(item) },
+    { key: 'lag' as const, title: 'Deducted in another year', help: 'Invoiced in one financial year and deducted in the next. Nothing is wrong; it will show in the later year.', items: r.timingLag.map(item) },
+  ].filter((b) => b.items.length > 0);
+  const open = r.missingIn26as.length + r.mismatched.length;
+  const skippedBits = r.skipped.length;
+  return {
+    headline: `FY ${r.fy}: ${r.matched} matched${open ? `, ${open} to follow up` : ''}${r.timingLag.length ? `, ${r.timingLag.length} in another year` : ''}. ${r.entriesRead} entries read from the file.`,
+    tone: open ? 'warn' : 'ok',
+    buckets,
+    unclaimed: r.unclaimed.map((e) => `${e.deductorName || e.deductorTan} (${e.deductorTan}) · ${formatDateIN(e.date)} · ${formatINR(e.depositedPaise)} deposited — no invoice of yours matches this`),
+    skipped: skippedBits ? (skippedBits === 1 ? '1 row in the file could not be read and was left out.' : `${skippedBits} rows in the file could not be read and were left out.`) : null,
+  };
+}
+
+/** A mailto link that opens the person's own mail app with the draft in it; nothing is sent until they press send. */
+export function mailtoLink(d: { to: string | null; subject: string; body: string }): string {
+  return `mailto:${d.to ?? ''}?subject=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(d.body)}`;
 }

@@ -10,6 +10,7 @@ import { mapDbError, WsError } from '../workspaces/repo.js';
 import { ClientRepo, TaxProfileRepo } from './profile.js';
 import { OdrService } from './odr.js';
 import { ReminderRepo } from './reminders.js';
+import { MAX_TDS_FILE_BYTES, TdsService } from './tds.js';
 import type { InvoiceService } from './service.js';
 
 export interface InvoicingDeps {
@@ -177,6 +178,24 @@ export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps):
     guarded(req, reply, async (u) => {
       const p = await odr.export(u, param(req), z.object({ coverText: z.string().max(1500).optional() }).parse(req.body ?? {}).coverText);
       return reply.header('content-type', 'application/zip').header('content-disposition', `attachment; filename="${p.name}"`).header('x-pack-sha256', p.sha256).send(Buffer.from(p.bytes));
+    }),
+  );
+
+  // TDS ledger by FY / quarter / deductor, and the 26AS / AIS import (US-08.03, US-08.04). Readable by the CA; importing is for managers.
+  const tds = new TdsService(d.db, d.now ? () => new Date(d.now!()) : undefined);
+  const fyQuery = z.object({ fy: z.string().regex(/^\d{4}-\d{2}$/).optional() });
+  app.get('/workspaces/:id/tds-ledger', (req, reply) => guarded(req, reply, (u) => tds.ledger(u, param(req), fyQuery.parse(req.query).fy)));
+  app.get('/workspaces/:id/tds-ledger.csv', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      const c = await tds.csv(u, param(req), fyQuery.parse(req.query).fy);
+      return reply.header('content-type', 'text/csv; charset=utf-8').header('content-disposition', `attachment; filename="${c.name}"`).send(c.text);
+    }),
+  );
+  app.get('/workspaces/:id/tds-imports', (req, reply) => guarded(req, reply, async (u) => ({ imports: await tds.imports(u, param(req)) })));
+  app.post('/workspaces/:id/tds-imports', { bodyLimit: MAX_TDS_FILE_BYTES }, (req, reply) =>
+    guarded(req, reply, async (u) => {
+      if (!Buffer.isBuffer(req.body)) throw new WsError('INVALID', 'Send the file as the request body');
+      return reply.code(201).send(await tds.importFile(u, param(req), req.body, fyQuery.parse(req.query).fy));
     }),
   );
 

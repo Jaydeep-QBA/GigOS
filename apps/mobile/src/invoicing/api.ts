@@ -1,4 +1,7 @@
 import { ApiError, createHttp, type FetchLike } from '../auth/api';
+import type { TdsImportResult, TdsLedger } from './tds-types';
+
+export type * from './tds-types';
 
 export type GstStatus = 'UNREGISTERED' | 'REGULAR' | 'COMPOSITION';
 
@@ -264,7 +267,42 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
   }
 
+  /** The ledger as a CSV file for the CA. */
+  async function tdsCsv(ws: string, fy?: string): Promise<{ bytes: Uint8Array; name: string }> {
+    const token = await getToken();
+    let res;
+    try {
+      res = await f(`${baseUrl}/workspaces/${ws}/tds-ledger.csv${fy ? `?fy=${fy}` : ''}`, { method: 'GET', headers: token ? { authorization: `Bearer ${token}` } : {} });
+    } catch {
+      throw new ApiError('NETWORK');
+    }
+    if (res.status < 200 || res.status >= 300) {
+      const json = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
+    }
+    return { bytes: new Uint8Array(await (res as unknown as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer()), name: /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? '')?.[1] ?? "TDS-ledger.csv" };
+  }
+
+  /** A Form 26AS / AIS file the person picked, sent as-is. It is read on the server and not kept; no portal login is involved. */
+  async function importTds(ws: string, uri: string, fy?: string): Promise<TdsImportResult> {
+    if (!reader) throw new ApiError('UNKNOWN');
+    const file = await reader.read(uri);
+    const token = await getToken();
+    let res;
+    try {
+      res = await f(`${baseUrl}/workspaces/${ws}/tds-imports${fy ? `?fy=${fy}` : ''}`, { method: 'POST', headers: { "content-type": "application/octet-stream", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: file.body as string });
+    } catch {
+      throw new ApiError('NETWORK');
+    }
+    const json = (await res.json().catch(() => null)) as (TdsImportResult & { error?: string }) | null;
+    if (res.status >= 200 && res.status < 300 && json) return json;
+    throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
+  }
+
   return {
+    tdsCsv,
+    importTds,
+    tdsLedger: (ws: string, fy?: string) => call<TdsLedger>('GET', `/workspaces/${ws}/tds-ledger${fy ? `?fy=${fy}` : ''}`),
     uploadAuthorization,
     exportOdr,
     uploadUdyam,
