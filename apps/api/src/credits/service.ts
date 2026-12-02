@@ -109,7 +109,7 @@ export class CreditService {
       if (!sheets.length) {
         const line = await tx.query<{ user: string; name: string | null; legal: string | null; role: string }>(
           `SELECT s.user_id AS "user", d.stage_name AS name, d.legal_name AS legal, s.role_label AS role FROM gig_lineup_splits s LEFT JOIN member_directory d ON d.user_id = s.user_id AND d.workspace_id = s.workspace_id
-           WHERE s.gig_id = $1 AND s.offer_status <> 'DECLINED' ORDER BY s.role_label, s.split_id`, [gigId]);
+           WHERE s.gig_id = $1 AND s.offer_status NOT IN ('DECLINED', 'SUB_CASCADED') ORDER BY s.role_label, s.split_id`, [gigId]);
         const me = await tx.query<{ iprs: string | null; isamra: string | null }>(`SELECT iprs_id AS iprs, isamra_id AS isamra FROM users WHERE user_id = $1`, [userId]);
         const id = await this.insertSheet(tx, userId, gig.ws, gigId, gig.date, 1, null, {
           trackTitle: gig.title, studio: gig.venue,

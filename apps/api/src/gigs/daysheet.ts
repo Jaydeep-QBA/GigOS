@@ -153,7 +153,7 @@ export class DaySheetRepo {
            FROM gig_lineup_splits s
            LEFT JOIN member_directory d ON d.user_id = s.user_id AND d.workspace_id = s.workspace_id
            LEFT JOIN gig_acks a ON a.gig_id = s.gig_id AND a.user_id = s.user_id
-           WHERE s.gig_id = $1 AND s.offer_status <> 'DECLINED' GROUP BY s.user_id, d.stage_name, d.legal_name, s.role_label ORDER BY name`,
+           WHERE s.gig_id = $1 AND s.offer_status NOT IN ('DECLINED', 'SUB_CASCADED') GROUP BY s.user_id, d.stage_name, d.legal_name, s.role_label ORDER BY name`,
           [gigId],
         );
         const al = await tx.query<{ user_id: string; channel: 'PUSH' | 'WHATSAPP'; status: ChannelStatus['status']; why: string | null }>(

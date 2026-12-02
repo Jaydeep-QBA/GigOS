@@ -289,7 +289,7 @@ export class FinanceRepo {
         const approved = ex.rows.filter((x) => x.status === 'APPROVED').map((x) => ({ category: x.category, classification: x.classification, amount: num(x.amount) }));
         const pendingApprovalPaise = ex.rows.filter((x) => x.status === 'SUBMITTED').reduce((a, x) => a + num(x.amount), 0);
         const unbilledReimbursablePaise = ex.rows.filter((x) => x.status === 'APPROVED' && !x.billed && x.classification !== 'LANDED_COST').reduce((a, x) => a + num(x.amount), 0);
-        const pay = await tx.query<{ p: string | null }>(`SELECT COALESCE(sum(payout_paise), 0)::text AS p FROM gig_lineup_splits WHERE gig_id = $1 AND offer_status <> 'DECLINED'`, [gigId]);
+        const pay = await tx.query<{ p: string | null }>(`SELECT COALESCE(sum(payout_paise), 0)::text AS p FROM gig_lineup_splits WHERE gig_id = $1 AND offer_status NOT IN ('DECLINED', 'SUB_CASCADED')`, [gigId]);
         const crewPayoutsPaise = num(pay.rows[0]?.p);
         const b = bucketExpenses(approved, structure);
         const grossFeePaise = num(row.gross);

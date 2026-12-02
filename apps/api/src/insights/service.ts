@@ -212,7 +212,7 @@ export class InsightsService {
     const r = await tx.query<{ d: string }>(
       `SELECT DISTINCT to_char(g.event_date, 'YYYY-MM-DD') AS d FROM gigs g
        WHERE g.event_date BETWEEN $2::date AND $3::date AND g.status IN ('FIRST_HOLD', 'SECOND_HOLD', 'CONFIRMED')
-         AND (EXISTS (SELECT 1 FROM gig_lineup_splits s WHERE s.gig_id = g.gig_id AND s.user_id = $1 AND s.offer_status <> 'DECLINED')
+         AND (EXISTS (SELECT 1 FROM gig_lineup_splits s WHERE s.gig_id = g.gig_id AND s.user_id = $1 AND s.offer_status NOT IN ('DECLINED', 'SUB_CASCADED'))
               OR EXISTS (SELECT 1 FROM workspaces w WHERE w.workspace_id = g.workspace_id AND w.type = 'SOLO' AND app.can_manage(w.workspace_id)))
        ORDER BY 1`, [userId, from, to]);
     return [...r.rows.map((x) => x.d), ...(extra ? [extra] : [])];

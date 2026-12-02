@@ -5,6 +5,7 @@ import type { TdsImportResult, TdsLedger } from './tds-types';
 export type * from './tds-types';
 import type { BandMember, BandRule, CommissionRule, CommissionRuleInput, GigCommission, GigPayouts, MyPayout, PayoutLine, SplitMode } from './econ-types';
 import type { Cashflow, ClientSpeed, LoadSpan, Snapshot } from './insights-types';
+import type { Sub, SubSlot } from '../subs/types';
 import type { DelayKind, DriftState, EmergencyNumber, Incident, IncidentKind, SafetyContact } from '../showday/types';
 import type { Advance, GigRider, InboxItem, Rider, RiderVersion, VersionInput } from '../advance/types';
 import type { Act as AgencyAct, AgencyReport as AgencyReportData, Festival as AgencyFestival, FestivalView as AgencyFestivalView, HoldResult as AgencyHoldResult, Roster as AgencyRoster, RouteCheck as AgencyRouteCheck, SlotIn as AgencySlotIn, StopIn as AgencyStopIn, Tour as AgencyTour, TourSummary as AgencyTourSummary } from '../agency/types';
@@ -444,6 +445,13 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     festivalSlip: (id: string, slotId: string, minutes: number) => call<AgencyFestivalView>('POST', `/festivals/${id}/slip`, { slotId, minutes }),
     agencyReport: (ws: string, from: string, to: string) => call<AgencyReportData>('GET', `/workspaces/${ws}/agency-report?from=${from}&to=${to}`),
     agencyReportCsv: (ws: string, from: string, to: string) => download(`/workspaces/${ws}/agency-report.csv?from=${from}&to=${to}`, 'agency-report.csv'),
+    subs: (ws: string) => call<{ subs: Sub[] }>('GET', `/workspaces/${ws}/subs`).then((r) => r.subs),
+    addSub: (ws: string, p: { name: string; phone: string; roleLabel: string; cityIata?: string; callRank?: number }) => call<{ sub: Sub }>('POST', `/workspaces/${ws}/subs`, p).then((r) => r.sub),
+    removeSub: (ws: string, id: string) => call<{ ok: boolean }>('DELETE', `/workspaces/${ws}/subs/${id}`),
+    subSlots: (gigId: string) => call<{ slots: SubSlot[] }>('GET', `/gigs/${gigId}/sub-slots`).then((r) => r.slots),
+    startSubCall: (gigId: string, p: { mode: 'AUTO' | 'SHOTGUN'; roleLabel?: string; timerMinutes?: number; payoutPaise?: number; replacesSplitId?: string }) => call<{ slot: SubSlot }>('POST', `/gigs/${gigId}/sub-slots`, p).then((r) => r.slot),
+    cancelSubCall: (slotId: string) => call<{ ok: boolean }>('DELETE', `/sub-slots/${slotId}`),
+    subLink: (slotId: string, offerId: string) => call<{ link: string }>('POST', `/sub-slots/${slotId}/offers/${offerId}/link`).then((r) => r.link),
     drift: (gigId: string) => call<DriftState>('GET', `/gigs/${gigId}/drift`),
     recordDelay: (gigId: string, p: { kind: DelayKind; minutes?: number; actualAt?: string; note?: string }) => call<DriftState>('POST', `/gigs/${gigId}/delays`, p),
     applyDrift: (gigId: string, option: 'KEEP_LENGTH' | 'SHORTEN') => call<DriftState>('POST', `/gigs/${gigId}/drift/apply`, { option }),

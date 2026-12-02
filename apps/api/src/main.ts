@@ -18,6 +18,7 @@ import { ClientRepo, TaxProfileRepo } from './invoicing/profile.js';
 import { InvoiceService } from './invoicing/service.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
+import { SubService } from './subs/service.js';
 import { RazorpayLinks } from './invoicing/payment-link.js';
 import { ContractService } from './contracts/service.js';
 import { InsightsService } from './insights/service.js';
@@ -61,6 +62,7 @@ const otp = new OtpService(
   },
   { secret: process.env['OTP_SECRET'] ?? 'dev-otp-secret' },
 );
+const subService = new SubService(db, consoleWhatsApp, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000');
 const credits = new CreditService(db, evidenceStore, otp, { email: consoleEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000');
 const gigRepo = new GigRepo(db);
 const financeRepo = new FinanceRepo(db, evidenceStore);
@@ -90,6 +92,7 @@ const app = buildServer({
   econ: { commission: new CommissionService(db), band: new BandService(db, (u, g) => financeRepo.pnl(u, g)), tokens },
   agency: { agency: new AgencyService(db, gigRepo), tokens },
   advance: { riders: new RiderService(db, evidenceStore), advance: new AdvanceService(db, evidenceStore, otp, gigRepo, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret'), inbox: new ReviewInbox(db, evidenceStore), tokens },
+  subs: { subs: subService, tokens },
   showDay: { drift: new DriftService(db, gigRepo), safety: new SafetyService(db, evidenceStore), tokens },
   privacy: { privacy, tokens, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
   invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_KEY_ID'] && process.env['RAZORPAY_KEY_SECRET'] ? { paymentLinks: new RazorpayLinks(process.env['RAZORPAY_KEY_ID'], process.env['RAZORPAY_KEY_SECRET']) } : {}), ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
@@ -102,6 +105,8 @@ const reminderWorker = new ReminderWorker(db, consoleWhatsApp, consoleEmail);
 setInterval(() => void reminderWorker.runOnce().catch((e) => console.error('reminder worker', e)), 5_000).unref();
 setInterval(() => void inviteWorker.runOnce().catch((e) => console.error('invite worker', e)), 5_000).unref();
 setInterval(() => void worker.runOnce().catch((e) => console.error('worker', e)), 5_000).unref();
+
+setInterval(() => void subService.tick().catch((e) => console.error('sub cascade', e)), 15_000).unref();
 
 const port = Number(process.env['PORT'] ?? 3001);
 await app.listen({ port, host: '0.0.0.0' });

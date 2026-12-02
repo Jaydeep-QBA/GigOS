@@ -244,7 +244,7 @@ export class GigRepo {
       `SELECT ${COLS} ${FROM}
        WHERE g.event_date BETWEEN $2 AND $3 AND (
          EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = g.workspace_id AND m.user_id = $1 AND m.role = 'ROLE_SOLO')
-         OR EXISTS (SELECT 1 FROM gig_lineup_splits s WHERE s.gig_id = g.gig_id AND s.user_id = $1 AND s.offer_status <> 'DECLINED'))`,
+         OR EXISTS (SELECT 1 FROM gig_lineup_splits s WHERE s.gig_id = g.gig_id AND s.user_id = $1 AND s.offer_status NOT IN ('DECLINED', 'SUB_CASCADED')))`,
       [userId, from, to],
     );
     const out: Commitment[] = g.rows.map((r) => {

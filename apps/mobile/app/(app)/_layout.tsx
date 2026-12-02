@@ -79,6 +79,7 @@ export default function AppLayout() {
       <Tabs.Screen name="agency" options={{ href: null, title: 'Agency' }} />
       <Tabs.Screen name="riders" options={{ href: null, title: 'Riders' }} />
       <Tabs.Screen name="advance" options={{ href: null, title: 'Show advance' }} />
+      <Tabs.Screen name="subs" options={{ href: null, title: 'Subs' }} />
       <Tabs.Screen name="stage" options={{ href: null, title: 'Stage view' }} />
       <Tabs.Screen name="safety" options={{ href: null, title: 'Safe gig' }} />
       <Tabs.Screen name="inbox" options={{ href: null, title: 'Review inbox' }} />
