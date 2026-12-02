@@ -11,6 +11,7 @@ import { ClientRepo, TaxProfileRepo } from './invoicing/profile.js';
 import { InvoiceService } from './invoicing/service.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
+import { RazorpayLinks } from './invoicing/payment-link.js';
 import { ReceiptRepo } from './notify/receipts.js';
 import { ReminderWorker } from './notify/reminders.js';
 import { consoleEmail, consolePush, consoleSms, consoleWhatsApp } from './notify/senders.js';
@@ -63,7 +64,7 @@ const app = buildServer({
   devices: { db, tokens },
   workspaces: { workspaces: new WorkspaceRepo(db), lineup: new LineupRepo(db), tokens },
   finance: { finance: new FinanceRepo(db, evidenceStore), tokens },
-  invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
+  invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_KEY_ID'] && process.env['RAZORPAY_KEY_SECRET'] ? { paymentLinks: new RazorpayLinks(process.env['RAZORPAY_KEY_ID'], process.env['RAZORPAY_KEY_SECRET']) } : {}), ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
 });
 
 // Delivery worker: in dev it prints alerts instead of sending them. Production runs it as its own process with real senders.

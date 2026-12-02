@@ -1,13 +1,13 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { todayIST, formatDateIN, formatINR } from '@stageledger/domain';
 import { useAuth } from '../../src/auth/AuthProvider';
-import { serverMessage, type InvoiceDetail, type ReminderState, type SendNowState } from '../../src/invoicing/api';
+import { serverMessage, type InvoiceDetail, type PaymentLinkState, type ReminderState, type SendNowState } from '../../src/invoicing/api';
 import { rupeesToPaise } from '../../src/band/form';
 import { shareBytes } from '../../src/invoicing/share';
 import { buildPayment, type PaymentForm } from '../../src/invoicing/form';
-import { invoiceView, paymentOutcome, reminderView, sendNowView } from '../../src/invoicing/viewmodel';
+import { invoiceView, paymentLinkView, paymentOutcome, reminderView, sendNowView } from '../../src/invoicing/viewmodel';
 import { colors, radius, space } from '../../src/theme';
 import { Button, ErrorText, Field, Muted, Title } from '../../src/ui/kit';
 
@@ -25,11 +25,13 @@ export default function InvoiceScreen() {
   const [rem, setRem] = useState<ReminderState | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendNow, setSendNow] = useState<SendNowState | null>(null);
+  const [pl, setPl] = useState<PaymentLinkState | null>(null);
 
   const load = useCallback(async () => {
     try {
       setDetail(await invoicing.invoice(invoiceId));
       invoicing.reminders(invoiceId).then(setRem).catch(() => setRem(null));
+      invoicing.paymentLink(invoiceId).then(setPl).catch(() => setPl(null));
     } catch (e) {
       setError(serverMessage(e, 'Could not load this invoice.'));
     }
@@ -57,6 +59,28 @@ export default function InvoiceScreen() {
       setRem(await invoicing.reminders(invoiceId));
     } catch (e) {
       setError(serverMessage(e, 'Could not change reminders.'));
+    }
+  }
+
+  async function payLink(kind: 'CREATE' | 'SHARE') {
+    setBusy(true);
+    setError(null);
+    try {
+      const state = kind === 'CREATE' ? await invoicing.createPaymentLink(invoiceId) : pl!;
+      setPl(state);
+      if (state.shareText) await Share.share({ message: state.shareText });
+    } catch (e) {
+      setError(serverMessage(e, 'Could not get the payment link.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function closePayLink() {
+    try {
+      setPl(await invoicing.cancelPaymentLink(invoiceId));
+    } catch (e) {
+      setError(serverMessage(e, 'Could not cancel the payment link.'));
     }
   }
 
@@ -151,6 +175,7 @@ export default function InvoiceScreen() {
       {notice ? <Text style={{ color: notice.tone === 'ok' ? colors.ok : colors.warn }}>{notice.text}</Text> : null}
       <ErrorText>{error}</ErrorText>
       <Button title="Share PDF" onPress={share} busy={busy} />
+      {pl && detail.invoice.kind !== 'CREDIT_NOTE' ? <PayLinkRow state={pl} busy={busy} onPress={payLink} onCancel={closePayLink} /> : null}
       {detail.invoice.overdue?.state === 'MSME_BREACH' ? <Button title="Send a gentle reminder (s.43B(h))" secondary onPress={() => router.push({ pathname: '/notice', params: { invoiceId } })} /> : null}
       {detail.invoice.overdue?.state === 'MSME_BREACH' ? <Button title="Recover under MSME law (ODR pack)" onPress={() => router.push({ pathname: '/odr', params: { invoiceId, workspaceId: workspaceId ?? '' } })} /> : null}
 
@@ -189,6 +214,18 @@ export default function InvoiceScreen() {
         </View>
       ) : null}
     </ScrollView>
+  );
+}
+
+function PayLinkRow({ state, busy, onPress, onCancel }: { state: PaymentLinkState; busy: boolean; onPress(kind: 'CREATE' | 'SHARE'): void; onCancel(): void }) {
+  const v = paymentLinkView(state);
+  if (!v.action && !v.line) return null;
+  return (
+    <View style={{ gap: space.sm }}>
+      {v.action ? <Button title={v.action.title} secondary onPress={() => onPress(v.action!.kind)} busy={busy} /> : null}
+      {v.line ? <Muted>{v.line}</Muted> : null}
+      {v.canCancel ? <Button title="Cancel payment link" secondary onPress={onCancel} /> : null}
+    </View>
   );
 }
 

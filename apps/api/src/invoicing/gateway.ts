@@ -105,6 +105,12 @@ export class GatewayService {
         await tx.query('RELEASE SAVEPOINT apply');
         const row = await tx.query<{ id: string }>(`SELECT payment_id AS id FROM payments WHERE workspace_id = $1 AND utr = $2`, [inv.ws, p.id]);
         void out;
+        // The link that was paid is finished; so is any other live link once nothing is owed.
+        const linkId = (json as { payload?: { payment_link?: { entity?: { id?: unknown } } } }).payload?.payment_link?.entity?.id;
+        await tx.query(
+          `UPDATE payment_links SET status = 'PAID', closed_at = now() WHERE invoice_id = $1 AND status = 'ACTIVE' AND (provider_link_id = $2 OR EXISTS (SELECT 1 FROM invoices WHERE invoice_id = $1 AND status = 'PAID'))`,
+          [wanted, typeof linkId === 'string' ? linkId : null],
+        );
         return record('APPLIED', null, row.rows[0]?.id ?? null);
       } catch (e) {
         if (!(e instanceof WsError)) throw e; // a database fault: roll back so the gateway retries

@@ -13,6 +13,13 @@ export interface SendNowState {
   lastManualAt: string | null;
 }
 
+export interface PaymentLinkState {
+  available: boolean;
+  reason: string | null;
+  link: { url: string; amountPaise: number; expiresAt: string; status: 'ACTIVE' | 'PAID' | 'CANCELLED' | 'EXPIRED'; stale: boolean } | null;
+  shareText: string | null;
+}
+
 export interface GatewayEvent {
   id: string;
   paymentId: string;

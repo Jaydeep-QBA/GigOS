@@ -1,5 +1,5 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState } from './api';
 import type { Delivery } from './notice-types';
 
 export interface OdrView {
@@ -154,6 +154,23 @@ export function deliveryWords(d: Delivery | null): string | null {
   if (d.status === 'DELIVERED') return 'Delivered';
   if (d.status === 'FAILED') return 'Not delivered to their phone';
   return 'Waiting for delivery';
+}
+
+export interface PaymentLinkView {
+  /** What the primary button does, or null when no button should show. */
+  action: { kind: 'CREATE' | 'SHARE'; title: string } | null;
+  /** A line under the button: what the link is, or why there is none. */
+  line: string | null;
+  /** True when a live link can be closed. */
+  canCancel: boolean;
+}
+
+export function paymentLinkView(s: PaymentLinkState): PaymentLinkView {
+  const l = s.link;
+  if (!s.available) return { action: null, line: l?.status === 'PAID' ? 'Paid online.' : null, canCancel: false };
+  if (l && l.status === 'ACTIVE' && !l.stale && s.shareText) return { action: { kind: 'SHARE', title: 'Share payment link' }, line: `Pay-online link for ${formatINR(l.amountPaise)}, works until ${formatDateIN(l.expiresAt.slice(0, 10))}.`, canCancel: true };
+  const line = !l ? null : l.status === 'EXPIRED' ? 'The old payment link has expired.' : l.stale ? 'The amount owed has changed since the last link, so a new one is needed.' : l.status === 'CANCELLED' ? 'The last payment link was cancelled.' : null;
+  return { action: { kind: 'CREATE', title: 'Get payment link' }, line, canCancel: !!l && l.status === 'ACTIVE' };
 }
 
 export interface SendNowView {

@@ -1,5 +1,5 @@
 import { ApiError, createHttp, type FetchLike } from '../auth/api';
-import type { Delivery, EvidenceItem, GatewayEvent, NoticeState, SendNowState } from './notice-types';
+import type { Delivery, EvidenceItem, GatewayEvent, NoticeState, PaymentLinkState, SendNowState } from './notice-types';
 import type { TdsImportResult, TdsLedger } from './tds-types';
 
 export type * from './tds-types';
@@ -347,6 +347,9 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     reminders: (invoiceId: string) => call<ReminderState>('GET', `/invoices/${invoiceId}/reminders`),
     sendNowState: (invoiceId: string) => call<SendNowState>('GET', `/invoices/${invoiceId}/reminders/send-now`),
     sendNow: (invoiceId: string) => call<{ channel: 'WHATSAPP' | 'EMAIL' }>('POST', `/invoices/${invoiceId}/reminders/send-now`, { confirm: true }),
+    paymentLink: (invoiceId: string) => call<PaymentLinkState>('GET', `/invoices/${invoiceId}/payment-link`),
+    createPaymentLink: (invoiceId: string) => call<PaymentLinkState & { reused: boolean }>('POST', `/invoices/${invoiceId}/payment-link`, {}),
+    cancelPaymentLink: (invoiceId: string) => call<PaymentLinkState>('POST', `/invoices/${invoiceId}/payment-link/cancel`, {}),
     gatewayEvents: (ws: string) => call<{ events: GatewayEvent[] }>('GET', `/workspaces/${ws}/gateway-events`),
     setReminders: (invoiceId: string, enabled: boolean) => call<void>('PUT', `/invoices/${invoiceId}/reminders`, { enabled }),
     setClientReminders: (ws: string, clientId: string, paused: boolean) => call<void>('PUT', `/workspaces/${ws}/clients/${clientId}/reminders`, { paused }),

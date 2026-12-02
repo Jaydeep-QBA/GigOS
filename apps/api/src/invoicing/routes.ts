@@ -13,6 +13,7 @@ import { GatewayService } from './gateway.js';
 import { ManualReminderService } from './manual-reminder.js';
 import { NoticeService, type NoticeSenders } from './notice.js';
 import { OdrService } from './odr.js';
+import { PaymentLinkService, type PaymentLinkProvider } from './payment-link.js';
 import { ReminderRepo } from './reminders.js';
 import { MAX_TDS_FILE_BYTES, TdsService } from './tds.js';
 import type { InvoiceService } from './service.js';
@@ -28,6 +29,8 @@ export interface InvoicingDeps {
   notify?: NoticeSenders;
   /** Payment-gateway webhook secret (Razorpay). Without it the webhook is not served. */
   gateway?: { secret: string };
+  /** Creates Razorpay payment links; without it invoices show "online payment is not set up". */
+  paymentLinks?: PaymentLinkProvider;
   now?: () => number;
 }
 
@@ -198,6 +201,12 @@ export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps):
       return reply.code(201).send(await manual.send(u, param(req)));
     }),
   );
+
+  // Pay-online link for what is still owed on an invoice.
+  const links = new PaymentLinkService(d.db, d.paymentLinks ?? null, () => (d.now ? new Date(d.now()) : new Date()));
+  app.get('/invoices/:id/payment-link', (req, reply) => guarded(req, reply, (u) => links.state(u, param(req))));
+  app.post('/invoices/:id/payment-link', (req, reply) => guarded(req, reply, async (u) => reply.code(201).send(await links.create(u, param(req)))));
+  app.post('/invoices/:id/payment-link/cancel', (req, reply) => guarded(req, reply, (u) => links.cancel(u, param(req))));
 
   // Payment gateway: a captured payment marks the invoice paid. Signed by the gateway; no user token.
   if (d.gateway) {

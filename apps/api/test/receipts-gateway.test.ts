@@ -12,6 +12,7 @@ import { DaySheetRepo } from '../src/gigs/daysheet.js';
 import { GigRepo } from '../src/gigs/repo.js';
 import { ClientRepo, TaxProfileRepo } from '../src/invoicing/profile.js';
 import { InvoiceService } from '../src/invoicing/service.js';
+import { RazorpayLinks, type CreateLinkRequest, type CreateLinkResult, type PaymentLinkProvider } from '../src/invoicing/payment-link.js';
 import { ReceiptRepo } from '../src/notify/receipts.js';
 import { ReminderWorker } from '../src/notify/reminders.js';
 import type { EmailAttachment, EmailSender, SendResult, WhatsAppSender } from '../src/notify/senders.js';
@@ -51,7 +52,8 @@ class Mail implements EmailSender {
   }
 }
 
-async function setup(opts: { consent?: boolean; gateway?: boolean } = {}) {
+async function setup(opts: { consent?: boolean; gateway?: boolean; links?: boolean } = {}) {
+  const fake = new FakeLinks();
   const pg = new PGlite();
   for (const m of loadMigrations()) await pg.exec(m.sql);
   await pg.exec(`
@@ -73,7 +75,7 @@ async function setup(opts: { consent?: boolean; gateway?: boolean } = {}) {
     onStatuses: (s) => receipts.apply(s),
     gigs: { gigs: new GigRepo(db), daySheets: new DaySheetRepo(db), tokens, now: () => NOW },
     finance: { finance: new FinanceRepo(db, store), tokens, now: () => NOW },
-    invoicing: { db, store, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, store, profiles, () => new Date(clock.t)), tokens, now: () => clock.t, notify: { email: mail, whatsapp: wa }, ...(opts.gateway === false ? {} : { gateway: { secret: GW_SECRET } }) },
+    invoicing: { db, store, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, store, profiles, () => new Date(clock.t)), tokens, now: () => clock.t, notify: { email: mail, whatsapp: wa }, ...(opts.links === false ? {} : { paymentLinks: fake }), ...(opts.gateway === false ? {} : { gateway: { secret: GW_SECRET } }) },
   });
   const call = async (as: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown, headers: Record<string, string> = {}) => {
     const token = (await tokens.issue(U[as as keyof typeof U], clock.t)).accessToken;
@@ -88,7 +90,7 @@ async function setup(opts: { consent?: boolean; gateway?: boolean } = {}) {
     return app.inject({ method: 'POST', url: '/webhooks/payments/razorpay', payload: raw, headers: { 'content-type': 'application/json', 'x-razorpay-signature': createHmac('sha256', opts2.secret ?? GW_SECRET).update(raw).digest('hex'), ...(opts2.eventId ? { 'x-razorpay-event-id': opts2.eventId } : {}) } });
   };
   const worker = new ReminderWorker(db, wa, mail, { baseDelayMs: 60_000 });
-  return { pg, call, clock, store, wa, mail, worker, metaHook, gwHook };
+  return { pg, call, clock, store, wa, mail, worker, metaHook, gwHook, fake };
 }
 type T = Awaited<ReturnType<typeof setup>>;
 
@@ -323,5 +325,136 @@ describe('payment gateway webhook', () => {
     expect(ev.map((e: any) => [e.paymentId, e.reason])).toEqual([['pay_late', 'ALREADY_PAID'], ['pay_x', 'MORE_THAN_OUTSTANDING']]);
     expect((await t.call('rohan', 'GET', `/workspaces/${WB}/gateway-events`)).json().events).toEqual([]);
     expect((await t.pg.query(`SELECT 1 FROM payments`)).rows).toHaveLength(1);
+  });
+});
+
+class FakeLinks implements PaymentLinkProvider {
+  made: CreateLinkRequest[] = [];
+  cancelled: string[] = [];
+  failNext: string | null = null;
+  failCancel = false;
+  async create(r: CreateLinkRequest): Promise<CreateLinkResult> {
+    if (this.failNext) { const error = this.failNext; this.failNext = null; return { ok: false, error }; }
+    this.made.push(r);
+    return { ok: true, id: `plink_${this.made.length}`, url: `https://rzp.io/i/abc${this.made.length}` };
+  }
+  async cancel(id: string) {
+    if (this.failCancel) return false;
+    this.cancelled.push(id);
+    return true;
+  }
+}
+
+describe('payment links', () => {
+  it('makes one link for what is owed, with the invoice named in its notes, and reuses it', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    t.clock.t = day('2026-12-01');
+    const pre = (await t.call('meera', 'GET', `/invoices/${inv.id}/payment-link`)).json();
+    expect(pre).toMatchObject({ available: true, reason: null, link: null, shareText: null });
+    const r = await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link`);
+    expect(r.statusCode).toBe(201);
+    expect(r.json()).toMatchObject({ reused: false, link: { url: 'https://rzp.io/i/abc1', amountPaise: 14_750_000, status: 'ACTIVE', stale: false } });
+    expect(r.json().shareText).toContain('Percept Live');
+    expect(r.json().shareText).toContain('₹1,47,500');
+    expect(r.json().shareText).toContain('https://rzp.io/i/abc1');
+    expect(t.fake.made).toHaveLength(1);
+    expect(t.fake.made[0]).toMatchObject({ amountPaise: 14_750_000, invoiceId: inv.id, customer: { name: 'Percept Live', contact: '+919820001234', email: 'accounts@percept.example' } });
+    expect(t.fake.made[0]!.expireBy).toBe(Math.floor((day('2026-12-01') + 30 * 86_400_000) / 1000));
+    const again = (await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link`)).json();
+    expect(again).toMatchObject({ reused: true, link: { url: 'https://rzp.io/i/abc1' } });
+    expect(t.fake.made).toHaveLength(1);
+  });
+  it('replaces the link when part of the invoice has been paid, and closes the old one at Razorpay', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link`);
+    await t.call('meera', 'POST', `/invoices/${inv.id}/payments`, { creditPaise: 5_000_000, tdsPaise: 0, receivedOn: '2026-12-02' });
+    const stale = (await t.call('meera', 'GET', `/invoices/${inv.id}/payment-link`)).json();
+    expect(stale.link).toMatchObject({ stale: true });
+    expect(stale.shareText).toBeNull();
+    const r = (await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link`)).json();
+    expect(r).toMatchObject({ reused: false, link: { url: 'https://rzp.io/i/abc2', amountPaise: 9_750_000, status: 'ACTIVE', stale: false } });
+    expect(t.fake.cancelled).toEqual(['plink_1']);
+    expect((await t.pg.query(`SELECT status FROM payment_links ORDER BY provider_link_id`)).rows).toEqual([{ status: 'CANCELLED' }, { status: 'ACTIVE' }]);
+  });
+  it('makes a fresh link once the old one has expired', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link`);
+    t.clock.t += 31 * 86_400_000;
+    expect((await t.call('meera', 'GET', `/invoices/${inv.id}/payment-link`)).json().link.status).toBe('EXPIRED');
+    expect((await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link`)).json()).toMatchObject({ reused: false, link: { status: 'ACTIVE', url: 'https://rzp.io/i/abc2' } });
+  });
+  it('is closed by the payment that settles the invoice', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link`);
+    const body = { entity: 'event', event: 'payment_link.paid', payload: { payment_link: { entity: { id: 'plink_1' } }, payment: { entity: { id: 'pay_77', amount: 14_750_000, currency: 'INR', status: 'captured', method: 'upi', created_at: ts('2026-12-05T06:00:00Z'), notes: { invoice_id: inv.id } } } } };
+    expect((await t.gwHook(body)).json().result).toBe('APPLIED');
+    expect((await t.pg.query(`SELECT status FROM payment_links`)).rows).toEqual([{ status: 'PAID' }]);
+    const s = (await t.call('meera', 'GET', `/invoices/${inv.id}/payment-link`)).json();
+    expect(s).toMatchObject({ available: false, reason: 'Nothing is owed on this invoice', link: { status: 'PAID' }, shareText: null });
+  });
+  it('can be cancelled, and says so when Razorpay refuses or fails', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    expect((await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link/cancel`)).statusCode).toBe(400);
+    t.fake.failNext = 'Authentication failed';
+    const bad = await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link`);
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().message).toBe('The payment link could not be made: Authentication failed');
+    expect((await t.pg.query(`SELECT 1 FROM payment_links`)).rows).toHaveLength(0);
+    await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link`);
+    t.fake.failCancel = true;
+    expect((await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link/cancel`)).statusCode).toBe(400);
+    t.fake.failCancel = false;
+    expect((await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link/cancel`)).json().link.status).toBe('CANCELLED');
+    expect(t.fake.cancelled).toEqual(['plink_1']);
+  });
+  it('refuses a paid invoice, an unconfigured server and non-managers', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    expect((await t.call('rohan', 'POST', `/invoices/${inv.id}/payment-link`)).statusCode).toBe(404);
+    expect((await t.call('ca', 'POST', `/invoices/${inv.id}/payment-link`)).statusCode).toBe(403);
+    expect((await t.call('ca', 'GET', `/invoices/${inv.id}/payment-link`)).statusCode).toBe(403);
+    await t.call('meera', 'POST', `/invoices/${inv.id}/payments`, { creditPaise: 14_750_000, tdsPaise: 0, receivedOn: '2026-12-02' });
+    const paid = await t.call('meera', 'POST', `/invoices/${inv.id}/payment-link`);
+    expect(paid.statusCode).toBe(400);
+    expect(paid.json().message).toBe('Nothing is owed on this invoice');
+    const off = await setup({ links: false });
+    const i2 = await invoiced(off);
+    expect((await off.call('meera', 'GET', `/invoices/${i2.id}/payment-link`)).json()).toMatchObject({ available: false, reason: 'Online payment is not set up on this server yet' });
+  });
+});
+
+describe('Razorpay payment-link client', () => {
+  const req = { referenceId: 'r', amountPaise: 1, description: 'd', invoiceId: 'i', customer: { name: 'n' }, expireBy: 1 };
+  it('sends the amount, notes and expiry in the gateway format with basic auth, and reads the short url', async () => {
+    const calls: { url: string; init: { method: string; headers: Record<string, string>; body: string } }[] = [];
+    const fetchImpl = (async (url: string, init: never) => {
+      calls.push({ url, init });
+      return { ok: true, status: 200, json: async () => ({ id: 'plink_X', short_url: 'https://rzp.io/i/xyz' }) };
+    }) as never;
+    const rz = new RazorpayLinks('key_id', 'key_secret', fetchImpl);
+    const out = await rz.create({ referenceId: 'ref-1', amountPaise: 5_000_000, description: 'Invoice 1', invoiceId: 'inv-1', customer: { name: 'Percept Live', contact: '+919820001234' }, expireBy: 1_800_000_000 });
+    expect(out).toEqual({ ok: true, id: 'plink_X', url: 'https://rzp.io/i/xyz' });
+    expect(calls[0]!.url).toBe('https://api.razorpay.com/v1/payment_links');
+    expect(calls[0]!.init.headers['authorization']).toBe(`Basic ${Buffer.from('key_id:key_secret').toString('base64')}`);
+    expect(JSON.parse(calls[0]!.init.body)).toEqual({
+      amount: 5_000_000, currency: 'INR', accept_partial: false, reference_id: 'ref-1', description: 'Invoice 1', customer: { name: 'Percept Live', contact: '+919820001234' },
+      notify: { sms: false, email: false }, reminder_enable: false, expire_by: 1_800_000_000, notes: { invoice_id: 'inv-1' },
+    });
+  });
+  it('turns gateway errors and network faults into messages, and cancels by id', async () => {
+    const bad = new RazorpayLinks('k', 's', (async () => ({ ok: false, status: 400, json: async () => ({ error: { description: 'Amount too low' } }) })) as never);
+    expect(await bad.create(req)).toEqual({ ok: false, error: 'Amount too low' });
+    const down = new RazorpayLinks('k', 's', (async () => { throw new Error('ECONNRESET'); }) as never);
+    expect(await down.create(req)).toEqual({ ok: false, error: 'ECONNRESET' });
+    expect(await down.cancel('plink_1')).toBe(false);
+    const urls: string[] = [];
+    const ok = new RazorpayLinks('k', 's', (async (u: string) => { urls.push(u); return { ok: true, status: 200, json: async () => ({}) }; }) as never);
+    expect(await ok.cancel('plink_1')).toBe(true);
+    expect(urls).toEqual(['https://api.razorpay.com/v1/payment_links/plink_1/cancel']);
   });
 });
