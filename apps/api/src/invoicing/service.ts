@@ -525,7 +525,12 @@ export class InvoiceService {
   // GSTR-1 working papers and the registration-threshold guardian
   // ---------------------------------------------------------------------------------------------------------
 
-  gstr1(userId: string, wsId: string, range: { from: string; to: string }): Promise<Gstr1Result> {
+  async gstr1(userId: string, wsId: string, range: { from: string; to: string }): Promise<Gstr1Result> {
+    return buildGstr1(await this.gstr1Docs(userId, wsId, range));
+  }
+
+  /** The issued invoices and notes of a period, in the shape both the CSV and the portal JSON are built from. */
+  gstr1Docs(userId: string, wsId: string, range: { from: string; to: string }): Promise<Gstr1Doc[]> {
     return this.db.asUser(userId, async (tx) => {
       if (!(await tx.query<{ r: string | null }>(`SELECT app.role_in($1) AS r`, [wsId])).rows[0]?.r) throw new WsError('NOT_FOUND');
       const r = await tx.query<{ number: string; date: string; type: string; status: string; gross: string; pure: string; snap: { client?: { gstin: string | null; name?: string }; built?: BuiltInvoice; doc?: InvoiceDoc; lines?: TaxedLine[]; placeOfSupply?: { stateCode: string }; supplierState?: string; originalNumber?: string }; orig_number: string | null; orig_date: string | null; reason: string | null }>(
@@ -547,7 +552,7 @@ export class InvoiceService {
           grossTotal: num(x.gross), pureAgent: num(x.pure), originalNumber: x.orig_number, originalDate: x.orig_date, reason: x.reason,
         };
       });
-      return buildGstr1(docs);
+      return docs;
     });
   }
 

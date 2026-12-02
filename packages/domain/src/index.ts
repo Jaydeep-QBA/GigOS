@@ -11,6 +11,7 @@ export * from './upi.js';
 export * from './daysheet.js';
 export * from './invoice.js';
 export * from './gstr1.js';
+export * from './gstr1json.js';
 export * from './reminders.js';
 export * from './odr.js';
 export * from './tds26as.js';

@@ -9,6 +9,7 @@ import { MAX_RECEIPT_BYTES, sniffReceipt } from '../finance/repo.js';
 import { mapDbError, WsError } from '../workspaces/repo.js';
 import { ClientRepo, TaxProfileRepo } from './profile.js';
 import { BsaService } from './bsa.js';
+import { Gstr1Export } from './gstr1-export.js';
 import { GatewayService } from './gateway.js';
 import { ManualReminderService } from './manual-reminder.js';
 import { NoticeService, type NoticeSenders } from './notice.js';
@@ -271,6 +272,16 @@ export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps):
     guarded(req, reply, (u) => {
       const q = z.object({ from: date.optional(), to: date.optional() }).parse(req.query);
       return d.invoices.register(u, param(req), q);
+    }),
+  );
+  const gstr1x = new Gstr1Export(d.db, d.invoices, d.profiles);
+  const xq = z.object({ from: date, to: date, gt: z.coerce.number().int().min(0).optional() });
+  app.get('/workspaces/:id/gstr1/summary', (req, reply) => guarded(req, reply, (u) => gstr1x.summary(u, param(req), xq.parse(req.query))));
+  app.get('/workspaces/:id/gstr1/export', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      const q = xq.extend({ format: z.enum(['zip', 'json']).default('zip') }).parse(req.query);
+      const x = await gstr1x.export(u, param(req), q, q.format);
+      return reply.header('content-type', q.format === 'zip' ? 'application/zip' : 'application/json').header('content-disposition', `attachment; filename="${x.name}"`).header('x-export-sha256', x.sha256).send(Buffer.from(x.bytes));
     }),
   );
   app.get('/workspaces/:id/gstr1', (req, reply) =>

@@ -49,3 +49,12 @@ export interface EvidenceItem {
   receivedAt: string;
   gigTitle: string | null;
 }
+
+export interface Gstr1Summary {
+  period: { kind: 'MONTH' | 'QUARTER'; fp: string; from: string; to: string } | null;
+  ready: boolean;
+  reason: string | null;
+  supplier: { legalName: string; gstin: string } | null;
+  counts: { invoices: number; creditNotes: number; debitNotes: number; cancelled: number; b2b: number; b2cl: number; b2cs: number; nilRated: number };
+  totals: { taxable: number; igst: number; cgst: number; sgst: number };
+}

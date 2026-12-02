@@ -458,3 +458,60 @@ describe('Razorpay payment-link client', () => {
     expect(urls).toEqual(['https://api.razorpay.com/v1/payment_links/plink_1/cancel']);
   });
 });
+
+describe('GSTR-1 export', () => {
+  const q = (from: string, to: string, extra = '') => `from=${from}&to=${to}${extra}`;
+  it('summarises the period and hands over one ZIP with the portal JSON and the CSV papers', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    const sum = (await t.call('meera', 'GET', `/workspaces/${WB}/gstr1/summary?${q('2026-11-01', '2026-11-30')}`)).json();
+    expect(sum).toMatchObject({ ready: true, reason: null, period: { kind: 'MONTH', fp: '112026' }, supplier: { legalName: 'The Kaveri Collective LLP', gstin: profile.gstin }, counts: { invoices: 1, b2b: 1, creditNotes: 0, cancelled: 0 } });
+    expect(sum.totals.taxable).toBe(12_500_000);
+    expect(sum.totals.igst).toBe(2_250_000); // 18% inter-state, as the invoice was made
+
+    const z = await t.call('meera', 'GET', `/workspaces/${WB}/gstr1/export?${q('2026-11-01', '2026-11-30')}`);
+    expect(z.statusCode).toBe(200);
+    expect(z.headers['content-type']).toBe('application/zip');
+    expect(z.headers['content-disposition']).toBe(`attachment; filename="GSTR1_${profile.gstin}_112026.zip"`);
+    const files = unzipSync(new Uint8Array(z.rawPayload));
+    expect(Object.keys(files).sort()).toEqual([`GSTR1_${profile.gstin}_112026.json`, 'README.txt', 'b2b.csv', 'b2cl.csv', 'b2cs.csv', 'cdnr.csv', 'cdnur.csv', 'docs.csv', 'exemp.csv', 'hsn.csv']);
+    const json = JSON.parse(strFromU8(files[`GSTR1_${profile.gstin}_112026.json`]!));
+    expect(json).toMatchObject({ gstin: profile.gstin, fp: '112026' });
+    expect(json.b2b[0].inv[0]).toMatchObject({ inum: inv.number, idt: '30-11-2026', val: 147_500, pos: '27', itms: [{ num: 1, itm_det: { rt: 18, txval: 125_000, iamt: 22_500 } }] });
+    expect(strFromU8(files['b2b.csv']!)).toContain(inv.number);
+    // The same period gives the same bytes and the same fingerprint.
+    const again = await t.call('meera', 'GET', `/workspaces/${WB}/gstr1/export?${q('2026-11-01', '2026-11-30')}`);
+    expect(again.headers['x-export-sha256']).toBe(z.headers['x-export-sha256']);
+    expect(Buffer.from(again.rawPayload).equals(Buffer.from(z.rawPayload))).toBe(true);
+  });
+  it('gives the bare portal JSON on request, with the prior-year turnover when the CA supplies it', async () => {
+    const t = await setup();
+    await invoiced(t);
+    const r = await t.call('meera', 'GET', `/workspaces/${WB}/gstr1/export?${q('2026-10-01', '2026-12-31', '&format=json&gt=150000000')}`);
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-disposition']).toBe(`attachment; filename="GSTR1_${profile.gstin}_122026.json"`);
+    expect(r.json()).toMatchObject({ gstin: profile.gstin, fp: '122026', gt: 1_500_000, cur_gt: 0 });
+  });
+  it('lets the accountant read and export, and shows credit notes and cancellations', async () => {
+    const t = await setup();
+    const inv = await invoiced(t);
+    const cnr = await t.call('meera', 'POST', `/invoices/${inv.id}/credit-note`, { reason: 'Fee reduced', creditTaxablePaise: 1_000_000 }); expect(cnr.statusCode).toBe(201);
+    const sum = (await t.call('ca', 'GET', `/workspaces/${WB}/gstr1/summary?${q('2026-12-01', '2026-12-31')}`)).json(); // the note is dated on the day it was issued
+    expect(sum.counts).toMatchObject({ invoices: 0, creditNotes: 1 });
+    expect(sum.totals.taxable).toBe(-1_000_000);
+    expect((await t.call('ca', 'GET', `/workspaces/${WB}/gstr1/export?${q('2026-12-01', '2026-12-31', '&format=json')}`)).json().cdnr[0].nt[0]).toMatchObject({ ntty: 'C', val: 11_800 });
+  });
+  it('refuses part months, unregistered suppliers and people outside the workspace, and says why', async () => {
+    const t = await setup();
+    await invoiced(t);
+    const part = await t.call('meera', 'GET', `/workspaces/${WB}/gstr1/summary?${q('2026-11-05', '2026-11-30')}`);
+    expect(part.json()).toMatchObject({ ready: false, period: null, reason: expect.stringMatching(/whole month or one whole quarter/) });
+    expect((await t.call('meera', 'GET', `/workspaces/${WB}/gstr1/export?${q('2026-11-05', '2026-11-30')}`)).statusCode).toBe(400);
+    await t.pg.query(`UPDATE workspace_tax_profiles SET gst_status = 'UNREGISTERED', gstin = NULL`);
+    const un = await t.call('meera', 'GET', `/workspaces/${WB}/gstr1/summary?${q('2026-11-01', '2026-11-30')}`);
+    expect(un.json()).toMatchObject({ ready: false, reason: 'GSTR-1 is only for GST-registered suppliers' });
+    expect((await t.call('meera', 'GET', `/workspaces/${WB}/gstr1/export?${q('2026-11-01', '2026-11-30')}`)).json().message).toBe('GSTR-1 is only for GST-registered suppliers');
+    expect((await t.call('rohan', 'GET', `/workspaces/${WB}/gstr1/summary?${q('2026-11-01', '2026-11-30')}`)).statusCode).toBe(403);
+    expect((await t.call('rohan', 'GET', `/workspaces/${WB}/gstr1/export?${q('2026-11-01', '2026-11-30')}`)).statusCode).toBe(403);
+  });
+});

@@ -1,5 +1,5 @@
 import { ApiError, createHttp, type FetchLike } from '../auth/api';
-import type { Delivery, EvidenceItem, GatewayEvent, NoticeState, PaymentLinkState, SendNowState } from './notice-types';
+import type { Delivery, EvidenceItem, GatewayEvent, Gstr1Summary, NoticeState, PaymentLinkState, SendNowState } from './notice-types';
 import type { TdsImportResult, TdsLedger } from './tds-types';
 
 export type * from './tds-types';
@@ -286,6 +286,22 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     return { bytes: new Uint8Array(await (res as unknown as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer()), name: /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? '')?.[1] ?? "TDS-ledger.csv" };
   }
 
+  /** GSTR-1 for one month or quarter: a ZIP of the papers and the portal file, or just the portal JSON. */
+  async function gstr1File(ws: string, from: string, to: string, format: 'zip' | 'json'): Promise<{ bytes: Uint8Array; name: string }> {
+    const token = await getToken();
+    let res;
+    try {
+      res = await f(`${baseUrl}/workspaces/${ws}/gstr1/export?from=${from}&to=${to}&format=${format}`, { method: 'GET', headers: token ? { authorization: `Bearer ${token}` } : {} });
+    } catch {
+      throw new ApiError('NETWORK');
+    }
+    if (res.status < 200 || res.status >= 300) {
+      const json = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
+    }
+    return { bytes: new Uint8Array(await (res as unknown as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer()), name: /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `GSTR1.${format}` };
+  }
+
   /** A Form 26AS / AIS file the person picked, sent as-is. It is read on the server and not kept; no portal login is involved. */
   async function importTds(ws: string, uri: string, fy?: string): Promise<TdsImportResult> {
     if (!reader) throw new ApiError('UNKNOWN');
@@ -325,6 +341,8 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     sendNotice: (invoiceId: string, p: { channel: 'EMAIL' | 'WHATSAPP'; subject?: string; body?: string }) => call<{ status: 'SENT'; sha256: string }>('POST', `/invoices/${invoiceId}/notice`, { ...p, confirm: true }),
     evidence: (ws: string) => call<{ items: EvidenceItem[] }>('GET', `/workspaces/${ws}/evidence`).then((r) => r.items),
     tdsCsv,
+    gstr1File,
+    gstr1Summary: (ws: string, from: string, to: string) => call<Gstr1Summary>('GET', `/workspaces/${ws}/gstr1/summary?from=${from}&to=${to}`),
     importTds,
     tdsLedger: (ws: string, fy?: string) => call<TdsLedger>('GET', `/workspaces/${ws}/tds-ledger${fy ? `?fy=${fy}` : ''}`),
     uploadAuthorization,

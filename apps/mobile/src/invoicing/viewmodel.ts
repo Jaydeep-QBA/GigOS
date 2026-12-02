@@ -1,5 +1,5 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary } from './api';
 import type { Delivery } from './notice-types';
 
 export interface OdrView {
@@ -350,3 +350,79 @@ export function evidenceView(items: EvidenceItem[], picked: ReadonlySet<string>)
 }
 
 export const BSA_DISCLAIMER = 'Part B of the certificate is left blank. It must be reviewed and signed by a practising advocate or a qualified expert before it goes to any court. StageLedger does not give legal advice.';
+
+// ---------------------------------------------------------------------------------------------------------
+// GSTR-1 export for the CA
+// ---------------------------------------------------------------------------------------------------------
+
+export type Gstr1Range = { kind: 'MONTH' | 'QUARTER'; from: string; to: string };
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const monthEnd = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function monthRange(y: number, m: number): Gstr1Range {
+  return { kind: 'MONTH', from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(monthEnd(y, m))}` };
+}
+function quarterRange(y: number, m: number): Gstr1Range {
+  const first = Math.floor((m - 1) / 3) * 3 + 1;
+  return { kind: 'QUARTER', from: `${y}-${pad(first)}-01`, to: `${y}-${pad(first + 2)}-${pad(monthEnd(y, first + 2))}` };
+}
+
+/** The month that has just finished: the one a return is normally being prepared for. */
+export function defaultGstr1Range(today: string): Gstr1Range {
+  const y = Number(today.slice(0, 4));
+  const m = Number(today.slice(5, 7));
+  return m === 1 ? monthRange(y - 1, 12) : monthRange(y, m - 1);
+}
+
+export function shiftGstr1Range(r: Gstr1Range, dir: -1 | 1): Gstr1Range {
+  const y = Number(r.from.slice(0, 4));
+  const m = Number(r.from.slice(5, 7));
+  const step = r.kind === 'MONTH' ? 1 : 3;
+  const idx = y * 12 + (m - 1) + dir * step;
+  const ny = Math.floor(idx / 12);
+  const nm = (idx % 12) + 1;
+  return r.kind === 'MONTH' ? monthRange(ny, nm) : quarterRange(ny, nm);
+}
+
+/** Month to the quarter that holds it, and a quarter to its last month. */
+export function toggleGstr1Kind(r: Gstr1Range): Gstr1Range {
+  return r.kind === 'MONTH' ? quarterRange(Number(r.from.slice(0, 4)), Number(r.from.slice(5, 7))) : monthRange(Number(r.to.slice(0, 4)), Number(r.to.slice(5, 7)));
+}
+
+export function gstr1RangeLabel(r: Gstr1Range): string {
+  const y = r.to.slice(0, 4);
+  return r.kind === 'MONTH' ? `${MONTHS[Number(r.from.slice(5, 7)) - 1]} ${y}` : `${MONTHS[Number(r.from.slice(5, 7)) - 1]!.slice(0, 3)}–${MONTHS[Number(r.to.slice(5, 7)) - 1]!.slice(0, 3)} ${y}`;
+}
+
+export interface Gstr1View {
+  canExport: boolean;
+  /** Why not, in words. */
+  reason: string | null;
+  headline: string;
+  rows: { label: string; value: string }[];
+  /** What the artist should know before handing it over. */
+  note: string;
+}
+
+export function gstr1View(s: Gstr1Summary): Gstr1View {
+  const c = s.counts;
+  const total = c.invoices + c.creditNotes + c.debitNotes;
+  const rows: Gstr1View['rows'] = [
+    { label: 'Invoices', value: String(c.invoices) },
+    ...(c.creditNotes + c.debitNotes ? [{ label: 'Credit and debit notes', value: String(c.creditNotes + c.debitNotes) }] : []),
+    ...(c.cancelled ? [{ label: 'Cancelled (counted, not taxed)', value: String(c.cancelled) }] : []),
+    { label: 'Taxable value', value: formatINR(s.totals.taxable) },
+    ...(s.totals.igst ? [{ label: 'IGST', value: formatINR(s.totals.igst) }] : []),
+    ...(s.totals.cgst ? [{ label: 'CGST', value: formatINR(s.totals.cgst) }] : []),
+    ...(s.totals.sgst ? [{ label: 'SGST', value: formatINR(s.totals.sgst) }] : []),
+  ];
+  return {
+    canExport: s.ready,
+    reason: s.ready ? null : s.reason,
+    headline: !s.ready ? 'Not ready' : total === 0 ? 'No invoices in this period' : `${total} document${total === 1 ? '' : 's'} for ${s.supplier?.gstin ?? 'your GSTIN'}`,
+    rows,
+    note: 'StageLedger does not file the return. Give these papers to your CA, who checks them and files on the GST portal.',
+  };
+}
