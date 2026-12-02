@@ -5,6 +5,7 @@ import { parseStatuses, parseWebhook, verifyMetaSignature, type WaStatus } from 
 import { registerAuthRoutes, type AuthDeps } from './auth/routes.js';
 import { registerGigRoutes, type GigDeps } from './gigs/routes.js';
 import { registerEconRoutes, type EconDeps } from './finance/econ-routes.js';
+import { registerAgencyRoutes, type AgencyDeps } from './agency/routes.js';
 import { registerFinanceRoutes, type FinanceDeps } from './finance/routes.js';
 import { registerInvoicingRoutes, type InvoicingDeps } from './invoicing/routes.js';
 import { registerContractRoutes, type ContractDeps } from './contracts/routes.js';
@@ -46,6 +47,8 @@ export interface ServerDeps {
   /** Home tiles, cash flow, payment speed, schedule load, Tally export (EP-11). */
   insights?: InsightDeps;
   econ?: EconDeps;
+  /** Acts, roster, tour routing, festival curfews, agency reports (US-11.07). */
+  agency?: AgencyDeps;
 }
 
 const safeEqual = (a: string, b: string) => {
@@ -85,6 +88,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   if (deps.contracts) registerContractRoutes(app, deps.contracts);
   if (deps.insights) registerInsightRoutes(app, deps.insights);
   if (deps.econ) registerEconRoutes(app, deps.econ);
+  if (deps.agency) registerAgencyRoutes(app, deps.agency);
 
   // Meta subscription handshake.
   app.get('/webhooks/whatsapp', async (req, reply) => {

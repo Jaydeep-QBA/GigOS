@@ -29,6 +29,7 @@ export default function CalendarScreen() {
   const [filter, setFilter] = useState<StatusFilter>('ALL');
   const [loading, setLoading] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [hasAgency, setHasAgency] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Confirming into a blocking clash needs a reason (US-03.06 AC-2).
   const [pending, setPending] = useState<{ gig: Gig; conflicts: Conflict[]; reason: string } | null>(null);
@@ -40,6 +41,7 @@ export default function CalendarScreen() {
     try {
       const [g, c] = await Promise.all([api.list(from, to), api.conflicts(from, to)]);
       lastLoad = { gigs: g, conflicts: c };
+      api.workspaces().then((w) => setHasAgency(w.some((x) => x.type === 'AGENCY'))).catch(() => undefined);
       setGigs(g);
       setConflicts(c);
       setOffline(false);
@@ -121,6 +123,11 @@ export default function CalendarScreen() {
         <Pressable onPress={() => router.push('/insights')} accessibilityRole="button" style={s.add}>
           <Text style={s.addText}>At a glance</Text>
         </Pressable>
+        {hasAgency ? (
+          <Pressable onPress={() => router.push('/agency')} accessibilityRole="button" style={s.add}>
+            <Text style={s.addText}>Agency</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {offline ? <Text style={s.offline}>Offline — showing your last loaded calendar</Text> : null}

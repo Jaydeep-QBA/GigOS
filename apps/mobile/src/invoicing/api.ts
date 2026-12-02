@@ -5,6 +5,7 @@ import type { TdsImportResult, TdsLedger } from './tds-types';
 export type * from './tds-types';
 import type { BandMember, BandRule, CommissionRule, CommissionRuleInput, GigCommission, GigPayouts, MyPayout, PayoutLine, SplitMode } from './econ-types';
 import type { Cashflow, ClientSpeed, LoadSpan, Snapshot } from './insights-types';
+import type { Act as AgencyAct, AgencyReport as AgencyReportData, Festival as AgencyFestival, FestivalView as AgencyFestivalView, HoldResult as AgencyHoldResult, Roster as AgencyRoster, RouteCheck as AgencyRouteCheck, SlotIn as AgencySlotIn, StopIn as AgencyStopIn, Tour as AgencyTour, TourSummary as AgencyTourSummary } from '../agency/types';
 import type { Contract, ContractClauses, ContractDoc } from './contracts-types';
 import type { CreditSheet, CreditSheetInput, DiscographyItem } from './credits-types';
 import type { PrivacyState } from './privacy-types';
@@ -393,6 +394,22 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     bandPayouts: (gigId: string) => call<GigPayouts>('GET', `/gigs/${gigId}/band-payouts`),
     payBandLine: (lineId: string, p: { amountPaise?: number; utr: string; paidOn: string }) => call<{ line: PayoutLine }>('POST', `/band-payout-lines/${lineId}/pay`, p).then((r) => r.line),
     myBandPayouts: () => call<{ payouts: MyPayout[] }>('GET', '/me/band-payouts').then((r) => r.payouts),
+    acts: (ws: string) => call<{ acts: AgencyAct[] }>('GET', `/workspaces/${ws}/acts`).then((r) => r.acts),
+    addAct: (ws: string, name: string, homeCityIata?: string) => call<{ act: AgencyAct }>('POST', `/workspaces/${ws}/acts`, { name, ...(homeCityIata ? { homeCityIata } : {}) }).then((r) => r.act),
+    archiveAct: (ws: string, actId: string) => call<{ ok: boolean }>('DELETE', `/workspaces/${ws}/acts/${actId}`),
+    roster: (ws: string, from: string, to: string) => call<AgencyRoster>('GET', `/workspaces/${ws}/roster?from=${from}&to=${to}`),
+    checkTour: (ws: string, actId: string, stops: AgencyStopIn[]) => call<{ check: AgencyRouteCheck }>('POST', `/workspaces/${ws}/tours/check`, { actId, stops }).then((r) => r.check),
+    tours: (ws: string) => call<{ tours: AgencyTourSummary[] }>('GET', `/workspaces/${ws}/tours`).then((r) => r.tours),
+    createTour: (ws: string, actId: string, name: string, stops: AgencyStopIn[]) => call<{ tour: AgencyTour }>('POST', `/workspaces/${ws}/tours`, { actId, name, stops }).then((r) => r.tour),
+    tour: (id: string) => call<{ tour: AgencyTour }>('GET', `/tours/${id}`).then((r) => r.tour),
+    holdTour: (id: string) => call<AgencyHoldResult>('POST', `/tours/${id}/holds`),
+    festivals: (ws: string) => call<{ festivals: AgencyFestival[] }>('GET', `/workspaces/${ws}/festivals`).then((r) => r.festivals),
+    createFestival: (ws: string, p: { name: string; eventDate: string; curfewAt: string; changeoverMinutes?: number; actTravelMinutes?: number }) => call<{ festival: AgencyFestival }>('POST', `/workspaces/${ws}/festivals`, p).then((r) => r.festival),
+    festival: (id: string) => call<AgencyFestivalView>('GET', `/festivals/${id}`),
+    setFestivalSlots: (id: string, slots: AgencySlotIn[]) => call<AgencyFestivalView>('PUT', `/festivals/${id}/slots`, { slots }),
+    festivalSlip: (id: string, slotId: string, minutes: number) => call<AgencyFestivalView>('POST', `/festivals/${id}/slip`, { slotId, minutes }),
+    agencyReport: (ws: string, from: string, to: string) => call<AgencyReportData>('GET', `/workspaces/${ws}/agency-report?from=${from}&to=${to}`),
+    agencyReportCsv: (ws: string, from: string, to: string) => download(`/workspaces/${ws}/agency-report.csv?from=${from}&to=${to}`, 'agency-report.csv'),
     contracts: (gigId: string) => call<{ contracts: Contract[] }>('GET', `/gigs/${gigId}/contracts`).then((r) => r.contracts),
     createContract: (gigId: string, c: Partial<ContractClauses> = {}) => call<{ contract: Contract }>('POST', `/gigs/${gigId}/contracts`, c).then((r) => r.contract),
     updateContract: (id: string, c: Partial<ContractClauses>) => call<{ contract: Contract }>('PUT', `/contracts/${id}`, c).then((r) => r.contract),
