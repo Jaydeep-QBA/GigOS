@@ -1,7 +1,9 @@
 import { ApiError, createHttp, type FetchLike } from '../auth/api';
+import type { EvidenceItem, NoticeState } from './notice-types';
 import type { TdsImportResult, TdsLedger } from './tds-types';
 
 export type * from './tds-types';
+export type * from './notice-types';
 
 export type GstStatus = 'UNREGISTERED' | 'REGULAR' | 'COMPOSITION';
 
@@ -299,7 +301,28 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
   }
 
+  /** The s.63(4)(c) bundle ZIP and its SHA-256 (from the response header). */
+  async function bsaBundle(ws: string, artifactIds: string[]): Promise<{ bytes: Uint8Array; sha256: string; name: string }> {
+    const token = await getToken();
+    let res;
+    try {
+      res = await f(`${baseUrl}/workspaces/${ws}/bsa-bundle`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ artifactIds }) });
+    } catch {
+      throw new ApiError('NETWORK');
+    }
+    if (res.status < 200 || res.status >= 300) {
+      const json = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
+    }
+    const h = (n: string) => res.headers.get(n) ?? '';
+    return { bytes: new Uint8Array(await (res as unknown as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer()), sha256: h('x-bundle-sha256'), name: /filename="([^"]+)"/.exec(h('content-disposition'))?.[1] ?? 'BSA_Bundle.zip' };
+  }
+
   return {
+    bsaBundle,
+    notice: (invoiceId: string) => call<NoticeState>('GET', `/invoices/${invoiceId}/notice`),
+    sendNotice: (invoiceId: string, p: { channel: 'EMAIL' | 'WHATSAPP'; subject?: string; body?: string }) => call<{ status: 'SENT'; sha256: string }>('POST', `/invoices/${invoiceId}/notice`, { ...p, confirm: true }),
+    evidence: (ws: string) => call<{ items: EvidenceItem[] }>('GET', `/workspaces/${ws}/evidence`).then((r) => r.items),
     tdsCsv,
     importTds,
     tdsLedger: (ws: string, fy?: string) => call<TdsLedger>('GET', `/workspaces/${ws}/tds-ledger${fy ? `?fy=${fy}` : ''}`),

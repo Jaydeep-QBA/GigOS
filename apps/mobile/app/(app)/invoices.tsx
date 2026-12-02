@@ -55,6 +55,7 @@ export default function InvoicesScreen() {
       ) : null}
       <Button title="Tax profile" secondary onPress={() => router.push({ pathname: '/tax-profile', params: { workspaceId } })} />
       <Button title="Clients" secondary onPress={() => router.push({ pathname: '/clients', params: { workspaceId } })} />
+      <Button title="Records for court" secondary onPress={() => router.push({ pathname: '/evidence', params: { workspaceId } })} />
       <Button title="TDS & 26AS" secondary onPress={() => router.push({ pathname: '/tds', params: { workspaceId } })} />
     </ScrollView>
   );

@@ -155,7 +155,8 @@ export class OdrService {
       const pay = await tx.query<{ on: string; credit: string; tds: string; utr: string | null }>(`SELECT to_char(received_on, 'YYYY-MM-DD') AS on, credit_paise::text AS credit, tds_paise::text AS tds, utr FROM payments WHERE invoice_id = $1 ORDER BY received_on, created_at`, [invoiceId]);
       const cn = await tx.query<{ on: string; number: string; gross: string }>(`SELECT to_char(invoice_date, 'YYYY-MM-DD') AS on, invoice_number AS number, gross_total_paise::text AS gross FROM invoices WHERE original_invoice_id = $1 AND invoice_type = 'CREDIT_NOTE' AND status <> 'CANCELLED' ORDER BY invoice_date`, [invoiceId]);
       const sent = await tx.query<{ at: string; channel: string; step: ReminderStep }>(`SELECT sent_at::text AS at, channel, step FROM payment_reminders WHERE invoice_id = $1 AND status = 'SENT' ORDER BY sent_at`, [invoiceId]);
-      return { f, a, pay: pay.rows, cn: cn.rows, sent: sent.rows };
+      const notes = await tx.query<{ at: string; channel: string }>(`SELECT created_at::text AS at, channel FROM invoice_notices WHERE invoice_id = $1 AND status = 'SENT' ORDER BY created_at`, [invoiceId]);
+      return { f, a, pay: pay.rows, cn: cn.rows, sent: sent.rows, notes: notes.rows };
     });
     const { f, a } = gathered;
     const invoicePdf = await this.store.get(`invoices/${f.ws}/${invoiceId}.pdf`);
@@ -174,6 +175,7 @@ export class OdrService {
     const proof: ProofRow[] = [
       { at: formatDateIN(f.date), channel: 'Invoice issued', what: `Invoice ${f.number} issued to ${f.client}` },
       ...gathered.sent.map((s) => ({ at: ist(s.at), channel: s.channel === 'EMAIL' ? 'Email' : 'WhatsApp', what: `Payment reminder: ${STEP_WORDS[s.step]}` })),
+      ...gathered.notes.map((n) => ({ at: ist(n.at), channel: n.channel === 'EMAIL' ? 'Email' : 'WhatsApp', what: 'Gentle s.43B(h) payment notice with the invoice' })),
     ];
 
     const names = odrFiles(f.number).map((x) => x.path);

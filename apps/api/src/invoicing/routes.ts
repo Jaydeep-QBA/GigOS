@@ -8,6 +8,8 @@ import { sha256Hex, type EvidenceStore } from '../evidence.js';
 import { MAX_RECEIPT_BYTES, sniffReceipt } from '../finance/repo.js';
 import { mapDbError, WsError } from '../workspaces/repo.js';
 import { ClientRepo, TaxProfileRepo } from './profile.js';
+import { BsaService } from './bsa.js';
+import { NoticeService, type NoticeSenders } from './notice.js';
 import { OdrService } from './odr.js';
 import { ReminderRepo } from './reminders.js';
 import { MAX_TDS_FILE_BYTES, TdsService } from './tds.js';
@@ -20,6 +22,8 @@ export interface InvoicingDeps {
   clients: ClientRepo;
   invoices: InvoiceService;
   tokens: TokenService;
+  /** Channels for the gentle s.43B(h) notice; without them the notice can be drafted but not sent. */
+  notify?: NoticeSenders;
   now?: () => number;
 }
 
@@ -178,6 +182,28 @@ export function registerInvoicingRoutes(app: FastifyInstance, d: InvoicingDeps):
     guarded(req, reply, async (u) => {
       const p = await odr.export(u, param(req), z.object({ coverText: z.string().max(1500).optional() }).parse(req.body ?? {}).coverText);
       return reply.header('content-type', 'application/zip').header('content-disposition', `attachment; filename="${p.name}"`).header('x-pack-sha256', p.sha256).send(Buffer.from(p.bytes));
+    }),
+  );
+
+  // Gentle s.43B(h) notice (US-08.09): drafted for editing, sent only with confirm:true, logged and hashed.
+  const dateNow = () => (d.now ? new Date(d.now()) : new Date());
+  const notices = new NoticeService(d.db, d.store, d.notify ?? null, dateNow);
+  app.get('/invoices/:id/notice', (req, reply) => guarded(req, reply, (u) => notices.state(u, param(req))));
+  app.post('/invoices/:id/notice', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      const b = z.object({ channel: z.enum(['EMAIL', 'WHATSAPP']), subject: z.string().max(200).optional(), body: z.string().max(4000).optional(), confirm: z.literal(true) }).parse(req.body);
+      return reply.code(201).send(await notices.send(u, param(req), b));
+    }),
+  );
+
+  // Evidence list and the BSA s.63(4)(c) certificate bundle (US-09.04).
+  const bsa = new BsaService(d.db, d.store, dateNow);
+  app.get('/workspaces/:id/evidence', (req, reply) => guarded(req, reply, (u) => bsa.list(u, param(req))));
+  app.post('/workspaces/:id/bsa-bundle', (req, reply) =>
+    guarded(req, reply, async (u) => {
+      const b = z.object({ artifactIds: z.array(z.string()).min(1).max(50) }).parse(req.body);
+      const p = await bsa.bundle(u, param(req), b.artifactIds);
+      return reply.header('content-type', 'application/zip').header('content-disposition', `attachment; filename="${p.name}"`).header('x-bundle-sha256', p.sha256).send(Buffer.from(p.bytes));
     }),
   );
 

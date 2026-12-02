@@ -1,5 +1,5 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem } from './api';
 
 export interface OdrView {
   blocked: { reason: string; needsCertificate: boolean } | null;
@@ -258,3 +258,48 @@ export function importView(r: TdsImportResult): ImportView {
 export function mailtoLink(d: { to: string | null; subject: string; body: string }): string {
   return `mailto:${d.to ?? ''}?subject=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(d.body)}`;
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Gentle s.43B(h) notice (US-08.09) and the court bundle (US-09.04)
+// ---------------------------------------------------------------------------------------------------------
+
+export interface NoticeView {
+  blocked: string | null;
+  channels: { key: 'EMAIL' | 'WHATSAPP'; label: string; to: string; editable: boolean }[];
+  needsConsent: boolean;
+  wait: string | null;
+  history: { id: string; line: string; tone: 'ok' | 'danger' }[];
+}
+
+export function noticeView(n: NoticeState): NoticeView {
+  const channels: NoticeView['channels'] = [];
+  if (n.channels.email) channels.push({ key: 'EMAIL', label: 'Email', to: n.channels.email, editable: true });
+  if (n.channels.whatsapp) channels.push({ key: 'WHATSAPP', label: 'WhatsApp', to: n.channels.whatsapp, editable: false });
+  return {
+    blocked: n.eligible.ok ? (channels.length ? null : 'This client has no email address or WhatsApp number. Add one under Clients.') : n.eligible.reason,
+    channels,
+    needsConsent: n.eligible.ok && !n.consented,
+    wait: n.nextAllowedOn ? `You sent one recently. The next can go on ${formatDateIN(n.nextAllowedOn)}.` : null,
+    history: n.history.map((h) => ({
+      id: h.id,
+      line: `${formatDateIN(h.at.slice(0, 10))} · ${h.channel === 'EMAIL' ? 'Email' : 'WhatsApp'} to ${h.recipient} · ${h.status === 'SENT' ? 'Sent' : 'Not delivered'} · fingerprint ${h.sha256.slice(0, 8)}…`,
+      tone: h.status === 'SENT' ? 'ok' : 'danger',
+    })),
+  };
+}
+
+const KIND_WORDS: Record<string, string> = {
+  INVOICE_PDF: 'Invoice', UDYAM_CERTIFICATE: 'Udyam certificate', ODR_PACK: 'MSME recovery pack', NOTICE_43BH: 'Payment notice', BSA_BUNDLE: 'Court bundle', RECEIPT: 'Receipt', AUTHORIZATION: 'Client approval',
+  WHATSAPP: 'WhatsApp message', EMAIL: 'Email', PICKER: 'Uploaded file', APP: 'App record', MAGIC_LINK: 'Client link',
+};
+
+export function evidenceView(items: EvidenceItem[], picked: ReadonlySet<string>): { title: string; sub: string; id: string; on: boolean }[] {
+  return items.map((i) => ({
+    id: i.id,
+    title: `${KIND_WORDS[i.kind] ?? i.kind}${i.gigTitle ? ` · ${i.gigTitle}` : ''}`,
+    sub: `${formatDateIN(i.receivedAt.slice(0, 10))} · ${Math.max(1, Math.round(i.sizeBytes / 1024))} KB · fingerprint ${i.sha256.slice(0, 8)}…`,
+    on: picked.has(i.id),
+  }));
+}
+
+export const BSA_DISCLAIMER = 'Part B of the certificate is left blank. It must be reviewed and signed by a practising advocate or a qualified expert before it goes to any court. StageLedger does not give legal advice.';

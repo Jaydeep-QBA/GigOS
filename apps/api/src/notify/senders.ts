@@ -138,12 +138,17 @@ export const consolePush: PushSender = {
   },
 };
 /** Plain email, used for payment reminders when a client has no WhatsApp number (or WhatsApp could not reach it). */
+export interface EmailAttachment {
+  name: string;
+  contentType: string;
+  bytes: Uint8Array;
+}
 export interface EmailSender {
-  send(to: string, subject: string, body: string): Promise<SendResult>;
+  send(to: string, subject: string, body: string, attachments?: EmailAttachment[]): Promise<SendResult>;
 }
 export const consoleEmail: EmailSender = {
-  async send(to, subject, body) {
-    console.log(`[DEV EMAIL] ${to}: ${subject}\n${body}`);
+  async send(to, subject, body, attachments) {
+    console.log(`[DEV EMAIL] ${to}: ${subject}${attachments?.length ? ` (+${attachments.map((a) => a.name).join(', ')})` : ''}\n${body}`);
     return { ok: true, id: 'dev-email' };
   },
 };

@@ -126,6 +126,7 @@ export default function InvoiceScreen() {
       {notice ? <Text style={{ color: notice.tone === 'ok' ? colors.ok : colors.warn }}>{notice.text}</Text> : null}
       <ErrorText>{error}</ErrorText>
       <Button title="Share PDF" onPress={share} busy={busy} />
+      {detail.invoice.overdue?.state === 'MSME_BREACH' ? <Button title="Send a gentle reminder (s.43B(h))" secondary onPress={() => router.push({ pathname: '/notice', params: { invoiceId } })} /> : null}
       {detail.invoice.overdue?.state === 'MSME_BREACH' ? <Button title="Recover under MSME law (ODR pack)" onPress={() => router.push({ pathname: '/odr', params: { invoiceId, workspaceId: workspaceId ?? '' } })} /> : null}
 
       {detail.payments.length ? (
