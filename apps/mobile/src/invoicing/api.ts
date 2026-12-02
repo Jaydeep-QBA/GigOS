@@ -5,6 +5,7 @@ import type { TdsImportResult, TdsLedger } from './tds-types';
 export type * from './tds-types';
 import type { BandMember, BandRule, CommissionRule, CommissionRuleInput, GigCommission, GigPayouts, MyPayout, PayoutLine, SplitMode } from './econ-types';
 import type { Cashflow, ClientSpeed, LoadSpan, Snapshot } from './insights-types';
+import type { Advance, GigRider, InboxItem, Rider, RiderVersion, VersionInput } from '../advance/types';
 import type { Act as AgencyAct, AgencyReport as AgencyReportData, Festival as AgencyFestival, FestivalView as AgencyFestivalView, HoldResult as AgencyHoldResult, Roster as AgencyRoster, RouteCheck as AgencyRouteCheck, SlotIn as AgencySlotIn, StopIn as AgencyStopIn, Tour as AgencyTour, TourSummary as AgencyTourSummary } from '../agency/types';
 import type { Contract, ContractClauses, ContractDoc } from './contracts-types';
 import type { CreditSheet, CreditSheetInput, DiscographyItem } from './credits-types';
@@ -346,6 +347,23 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
   }
 
+  /** A rider PDF or stage plot the person picked, attached to a saved rider version (once). */
+  async function uploadRiderFile(versionId: string, kind: 'pdf' | 'plot', uri: string): Promise<RiderVersion> {
+    if (!reader) throw new ApiError('UNKNOWN');
+    const file = await reader.read(uri);
+    const token = await getToken();
+    const contentType = kind === 'pdf' ? 'application/pdf' : /^image\/(png|jpeg|webp)$/.test(file.contentType) ? file.contentType : 'image/png';
+    let res;
+    try {
+      res = await f(`${baseUrl}/rider-versions/${versionId}/${kind}`, { method: 'PUT', headers: { 'content-type': contentType, ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: file.body as string });
+    } catch {
+      throw new ApiError('NETWORK');
+    }
+    const json = (await res.json().catch(() => null)) as { version?: RiderVersion; error?: string } | null;
+    if (res.status >= 200 && res.status < 300 && json?.version) return json.version;
+    throw new ApiError((json?.error ?? 'UNKNOWN') as never, undefined, json);
+  }
+
   /** The s.63(4)(c) bundle ZIP and its SHA-256 (from the response header). */
   async function bsaBundle(ws: string, artifactIds: string[]): Promise<{ bytes: Uint8Array; sha256: string; name: string }> {
     const token = await getToken();
@@ -394,6 +412,21 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     bandPayouts: (gigId: string) => call<GigPayouts>('GET', `/gigs/${gigId}/band-payouts`),
     payBandLine: (lineId: string, p: { amountPaise?: number; utr: string; paidOn: string }) => call<{ line: PayoutLine }>('POST', `/band-payout-lines/${lineId}/pay`, p).then((r) => r.line),
     myBandPayouts: () => call<{ payouts: MyPayout[] }>('GET', '/me/band-payouts').then((r) => r.payouts),
+    riders: (ws: string) => call<{ riders: Rider[] }>('GET', `/workspaces/${ws}/riders`).then((r) => r.riders),
+    createRider: (ws: string, name: string, makeDefault?: boolean) => call<{ rider: { riderId: string } }>('POST', `/workspaces/${ws}/riders`, { name, ...(makeDefault ? { makeDefault } : {}) }).then((r) => r.rider),
+    setDefaultRider: (ws: string, riderId: string) => call<{ ok: boolean }>('PUT', `/workspaces/${ws}/riders/${riderId}/default`, {}),
+    addRiderVersion: (ws: string, riderId: string, v: VersionInput) => call<{ version: RiderVersion }>('POST', `/workspaces/${ws}/riders/${riderId}/versions`, v).then((r) => r.version),
+    uploadRiderFile,
+    gigRider: (gigId: string) => call<{ rider: GigRider | null }>('GET', `/gigs/${gigId}/rider`).then((r) => r.rider),
+    setGigRider: (gigId: string, versionId: string | null) => call<{ rider: GigRider | null }>('PUT', `/gigs/${gigId}/rider`, { versionId }).then((r) => r.rider),
+    gigRiderFile: (gigId: string, kind: 'pdf' | 'plot') => download(`/gigs/${gigId}/rider/${kind}`, kind === 'pdf' ? 'rider.pdf' : 'stage-plot.png'),
+    advances: (gigId: string) => call<{ advances: Advance[] }>('GET', `/gigs/${gigId}/advance`).then((r) => r.advances),
+    createAdvance: (gigId: string, phone?: string) => call<{ advanceId: string; link: string; expiresAt: string }>('POST', `/gigs/${gigId}/advance`, phone ? { phone } : {}),
+    revokeAdvance: (id: string) => call<{ ok: boolean }>('DELETE', `/advances/${id}`),
+    advanceAddendum: (id: string) => download(`/advances/${id}/addendum`, 'Advance-addendum.pdf'),
+    reviewInbox: (ws: string) => call<{ items: InboxItem[] }>('GET', `/workspaces/${ws}/review-inbox`).then((r) => r.items),
+    decideInbox: (ws: string, artifactId: string, decision: 'APPROVED' | 'ARCHIVED') => call<{ ok: boolean }>('POST', `/workspaces/${ws}/review-inbox/${artifactId}`, { decision }),
+    inboxFile: (ws: string, artifactId: string) => download(`/workspaces/${ws}/review-inbox/${artifactId}/file`, 'file'),
     acts: (ws: string) => call<{ acts: AgencyAct[] }>('GET', `/workspaces/${ws}/acts`).then((r) => r.acts),
     addAct: (ws: string, name: string, homeCityIata?: string) => call<{ act: AgencyAct }>('POST', `/workspaces/${ws}/acts`, { name, ...(homeCityIata ? { homeCityIata } : {}) }).then((r) => r.act),
     archiveAct: (ws: string, actId: string) => call<{ ok: boolean }>('DELETE', `/workspaces/${ws}/acts/${actId}`),

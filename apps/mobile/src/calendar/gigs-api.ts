@@ -83,6 +83,8 @@ export interface DaySheet {
   changes: { version: number; field: CriticalField; label: string; oldValue: string | null; newValue: string | null; at: string }[];
   pending: { field: CriticalField; label: string; was: string | null; now: string | null }[];
   ack: { lastAckedVersion: number; needsAck: boolean };
+  /** The tech rider and input list for this gig (US-04.07). */
+  rider?: import('../advance/types').GigRider | null;
   crew?: CrewEntry[];
 }
 

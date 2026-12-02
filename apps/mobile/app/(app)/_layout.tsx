@@ -77,6 +77,9 @@ export default function AppLayout() {
       <Tabs.Screen name="my-payouts" options={{ href: null, title: 'What I am owed' }} />
       <Tabs.Screen name="commission" options={{ href: null, title: 'Commission' }} />
       <Tabs.Screen name="agency" options={{ href: null, title: 'Agency' }} />
+      <Tabs.Screen name="riders" options={{ href: null, title: 'Riders' }} />
+      <Tabs.Screen name="advance" options={{ href: null, title: 'Show advance' }} />
+      <Tabs.Screen name="inbox" options={{ href: null, title: 'Review inbox' }} />
       <Tabs.Screen name="discography" options={{ href: null, title: 'My discography' }} />
       <Tabs.Screen name="privacy" options={{ href: null, title: 'Privacy and my data' }} />
       <Tabs.Screen name="gateway-events" options={{ href: null, title: 'Online payments to check' }} />

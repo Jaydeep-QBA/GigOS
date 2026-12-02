@@ -11,6 +11,7 @@ import { ackSummary, crewRows, curfewView, describeChange, feeText, rows, subtit
 import { colors, radius, space } from '../../src/theme';
 import { BaggageSection, ExpensesSection, PnlSection, TravelSection } from '../../src/finance/sections';
 import { Button, ErrorText, Muted } from '../../src/ui/kit';
+import { inputLine, riderSummary } from '../../src/advance/viewmodel';
 
 const KIND_COLOR = { TRAVEL: colors.accent, LOGISTICS: colors.textMuted, SHOW: colors.ok, CURFEW: colors.danger } as const;
 
@@ -192,6 +193,17 @@ export default function DaySheetScreen() {
             </View>
           ) : null}
 
+          {sheet.rider ? (
+            <View style={s.card}>
+              <Text style={s.label}>Tech rider</Text>
+              {riderSummary(sheet.rider).map((l) => <Muted key={l}>{l}</Muted>)}
+              {sheet.rider.inputList.map((c) => <Text key={c.channel} style={s.value}>{inputLine(c)}</Text>)}
+              {sheet.rider.requirements.map((q) => <Muted key={q}>Venue provides: {q}</Muted>)}
+              {sheet.rider.hasPdf ? <Button title="Open rider PDF" secondary onPress={() => void (async () => { try { const f = await invoicing.gigRiderFile(sheet.gig.id, 'pdf'); if (!(await shareBytes(f.name, f.bytes, 'application/pdf'))) setError('Sharing is not available on this device.'); } catch { setError('Could not open the rider. It needs a connection.'); } })()} /> : null}
+              {sheet.rider.hasPlot ? <Button title="Open stage plot" secondary onPress={() => void (async () => { try { const f = await invoicing.gigRiderFile(sheet.gig.id, 'plot'); if (!(await shareBytes(f.name, f.bytes, 'image/png'))) setError('Sharing is not available on this device.'); } catch { setError('Could not open the stage plot. It needs a connection.'); } })()} /> : null}
+            </View>
+          ) : null}
+
           <TravelSection sheet={sheet} onChanged={() => { setReload((n) => n + 1); void load(sheet.gig.id); }} />
           <BaggageSection gigId={sheet.gig.id} reloadKey={reload} />
           <ExpensesSection sheet={sheet} reloadKey={reload} onChanged={() => setReload((n) => n + 1)} />
@@ -209,6 +221,7 @@ export default function DaySheetScreen() {
           })()} />
           <Button title="Band payouts" onPress={() => router.push({ pathname: '/payouts', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary />
           {sheet.canManage ? <Button title="Commission rules" onPress={() => router.push({ pathname: '/commission', params: { workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
+          {sheet.canManage ? <Button title="Show advance (promoter link)" onPress={() => router.push({ pathname: '/advance', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
           {sheet.canManage ? <Button title="Agreement (contract)" onPress={() => router.push({ pathname: '/contract', params: { gigId: sheet.gig.id, workspaceId: sheet.gig.workspaceId } })} secondary /> : null}
           {sheet.canManage && sheet.gig.category === 'STUDIO_SESSION' ? <Button title="Session credits" onPress={() => router.push({ pathname: '/credits', params: { gigId: sheet.gig.id } })} secondary /> : null}
           {sheet.canManage ? <Button title="Invoices & tax profile" onPress={() => router.push({ pathname: '/invoices', params: { workspaceId: sheet.gig.workspaceId } })} secondary /> : null}

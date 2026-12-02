@@ -62,6 +62,13 @@ export async function renderDaySheetPdf(s: DaySheet, generatedAt: Date): Promise
     y -= 6;
   }
 
+  if (s.rider) {
+    para(bold, `Tech rider: ${s.rider.riderName}, version ${s.rider.version} (${s.rider.label})`, 12, 4);
+    for (const c of s.rider.inputList) para(reg, `${c.channel}. ${[c.source, c.mic, c.stand].filter(Boolean).join(', ')}`, 9.5, 1, ink, 8);
+    for (const q of s.rider.requirements) para(reg, `Venue provides: ${q}`, 9.5, 1, muted, 8);
+    y -= 6;
+  }
+
   if (s.canManage) {
     if (g.grossFeePaise != null) para(reg, `Fee: ${formatINR(g.grossFeePaise)}`, 10, 4, muted);
   } else if (g.myPayoutPaise != null && g.myPayoutPaise > 0) {

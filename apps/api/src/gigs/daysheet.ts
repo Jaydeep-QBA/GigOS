@@ -13,6 +13,7 @@ import {
 } from '@stageledger/domain';
 import type { Db } from '../auth/users.js';
 import { COLS, FROM, GigError, toGig, TS, type Gig, type GigRow } from './repo.js';
+import { riderForGig, type GigRider } from '../advance/riders.js';
 
 export interface ChangeOut {
   version: number;
@@ -61,6 +62,8 @@ export interface DaySheet {
   /** What changed since the viewer last acknowledged: one entry per field, showing what they last knew vs now. */
   pending: { field: CriticalField; label: string; was: string | null; now: string | null }[];
   ack: { lastAckedVersion: number; needsAck: boolean };
+  /** The tech rider and input list for this gig, so crew have it on the Day Sheet (US-04.07). */
+  rider: GigRider | null;
   /** Managers only: who has acknowledged the latest change (and who needs a phone call). */
   crew?: CrewAck[];
 }
@@ -140,6 +143,7 @@ export class DaySheetRepo {
         changes,
         pending,
         ack: { lastAckedVersion, needsAck: pending.length > 0 },
+        rider: await riderForGig(tx, gigId),
       };
 
       if (row.can_manage) {
