@@ -70,6 +70,7 @@ export interface TravelLeg {
   hotelName?: string | null;
   confirmationNo?: string | null;
   travelerUserId: string | null;
+  flightStatus?: { state: string; delayMinutes: number; estDepAt?: string; estArrAt?: string; checkedAt: string } | null;
 }
 
 export interface DaySheet {

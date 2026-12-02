@@ -1,7 +1,8 @@
 import { todayIST } from '@stageledger/domain';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import { detailLines, headline, toPayload, whyNot, type ProposedLeg } from '../../src/travel/paste';
 import { ApiError } from '../../src/auth/api';
 import { useAuth } from '../../src/auth/AuthProvider';
 import type { LegMode } from '../../src/finance/api';
@@ -19,6 +20,35 @@ export default function AddTravelScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof LegForm>(k: K, v: LegForm[K]) => setForm((f) => ({ ...f, [k]: v }));
+
+  const [pasted, setPasted] = useState('');
+  const [reading, setReading] = useState(false);
+  const [readNote, setReadNote] = useState<string | null>(null);
+  const [proposals, setProposals] = useState<ProposedLeg[]>([]);
+
+  async function readPasted() {
+    setReading(true);
+    setReadNote(null);
+    try {
+      const legs = await finance.parseTravel(gigId, pasted);
+      setProposals(legs);
+      setReadNote(legs.length ? 'Check the details, then add each one.' : 'We could not find a flight, train or hotel in that text. Add it with the form below.');
+    } catch (e) {
+      setReadNote(e instanceof ApiError && e.code === 'NETWORK' ? 'No internet connection.' : 'Could not read that text.');
+    } finally {
+      setReading(false);
+    }
+  }
+
+  async function addProposed(p: ProposedLeg, i: number) {
+    try {
+      await finance.addTravel(gigId, toPayload(p));
+      setProposals((all) => all.filter((_, j) => j !== i));
+      setReadNote('Added to your Day Sheet.');
+    } catch (e) {
+      setReadNote(e instanceof ApiError && e.code === 'NETWORK' ? 'No internet connection.' : 'Could not add that. Please check the details.');
+    }
+  }
 
   async function save() {
     const r = buildLeg(form);
@@ -44,6 +74,16 @@ export default function AddTravelScreen() {
     <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: space.xl, gap: space.lg }} keyboardShouldPersistTaps="handled">
       <Title>Add travel</Title>
       <Muted>It appears on your Day Sheet in the right place. Flights also feed the instrument-baggage check.</Muted>
+      <Field label="Paste a booking confirmation (optional)" placeholder="Paste the text of your e-ticket or hotel voucher" value={pasted} onChangeText={setPasted} multiline maxLength={20000} />
+      <Button title="Read it" secondary busy={reading} disabled={pasted.trim().length < 10} onPress={() => void readPasted()} />
+      {readNote ? <Muted>{readNote}</Muted> : null}
+      {proposals.map((p, i) => (
+        <View key={i} style={{ backgroundColor: colors.surface, borderRadius: 12, padding: space.lg, gap: space.xs }}>
+          <Text style={{ color: colors.text, fontWeight: '700' }}>{headline(p)}</Text>
+          {detailLines(p).map((l) => <Muted key={l}>{l}</Muted>)}
+          {whyNot(p) ? <Muted>{whyNot(p) as string}</Muted> : <Button title="Add this to my Day Sheet" onPress={() => void addProposed(p, i)} />}
+        </View>
+      ))}
       <Segmented<LegMode> value={form.mode} onChange={(v) => set('mode', v)} options={[{ value: 'FLIGHT', label: 'Flight' }, { value: 'HOTEL', label: 'Hotel' }, { value: 'CAB', label: 'Cab' }, { value: 'TRAIN', label: 'Train' }]} />
       {f ? (
         <>

@@ -23,6 +23,9 @@ import { SyncService } from './sync/service.js';
 import { Metrics } from './ops/metrics.js';
 import { withPrivacyNotice } from './privacy/notice.js';
 import { SubService } from './subs/service.js';
+import { UserMessenger } from './notify/direct.js';
+import { AviationStackProvider } from './flights/provider.js';
+import { FlightWatcher } from './flights/watcher.js';
 import { RazorpayLinks } from './invoicing/payment-link.js';
 import { ContractService } from './contracts/service.js';
 import { InsightsService } from './insights/service.js';
@@ -123,6 +126,13 @@ setInterval(() => void inviteWorker.runOnce().catch((e) => console.error('invite
 setInterval(() => void worker.runOnce().catch((e) => console.error('worker', e)), 5_000).unref();
 
 setInterval(() => void subService.tick().catch((e) => console.error('sub cascade', e)), 15_000).unref();
+
+// Flight delay alerts need a flight status service key; without one the watcher stays off (US-05.09).
+const messenger = new UserMessenger(db, consolePush, consoleWhatsApp);
+if (process.env['AVIATIONSTACK_KEY']) {
+  const watcher = new FlightWatcher(db, new AviationStackProvider(process.env['AVIATIONSTACK_KEY']), messenger);
+  setInterval(() => void watcher.tick().catch((e) => console.error('flight watcher', e)), 5 * 60_000).unref();
+}
 
 const port = Number(process.env['PORT'] ?? 3001);
 await app.listen({ port, host: '0.0.0.0' });

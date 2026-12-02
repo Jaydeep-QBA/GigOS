@@ -138,6 +138,7 @@ export function createFinanceApi(baseUrl: string, getToken: () => Promise<string
     removeGear: (id: string) => call<void>('DELETE', `/me/gear/${id}`),
     baggage: (gigId: string) => call<BaggageReport>('GET', `/gigs/${gigId}/baggage`),
     addTravel: (gigId: string, leg: NewLegPayload) => call<{ leg: { id: string } }>('POST', `/gigs/${gigId}/travel`, leg),
+    parseTravel: (gigId: string, text: string) => call<{ legs: import('../travel/paste').ProposedLeg[] }>('POST', `/gigs/${gigId}/travel/parse`, { text }).then((r) => r.legs),
     removeTravel: (gigId: string, legId: string) => call<void>('DELETE', `/gigs/${gigId}/travel/${legId}`),
     pnl: (gigId: string) => call<Pnl>('GET', `/gigs/${gigId}/pnl`),
     updateFinancials: (gigId: string, p: FinancialsPatch) => call<void>('PATCH', `/gigs/${gigId}/financials`, p),

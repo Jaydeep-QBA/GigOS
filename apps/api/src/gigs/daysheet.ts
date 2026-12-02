@@ -28,6 +28,8 @@ export interface TravelLegOut extends TravelLegLite {
   id: string;
   travelerUserId: string | null;
   bookedBy: string | null;
+  /** Latest flight status from the status service, once the flight is close enough to be watched (US-05.09). */
+  flightStatus?: { state: string; delayMinutes: number; estDepAt?: string; estArrAt?: string; checkedAt: string } | null;
 }
 
 export interface ChannelStatus {
@@ -97,14 +99,16 @@ export class DaySheetRepo {
       const legs = await tx.query<{
         leg_id: string; mode: TravelLegLite['mode']; carrier_code: string | null; flight_number: string | null; pnr: string | null; origin_iata: string | null;
         dest_iata: string | null; dep: string | null; arr: string | null; hotel_name: string | null; confirmation_no: string | null; traveler_user_id: string | null; booked_by: string | null;
+        status_json: { state: string; delayMinutes: number; estDepAt?: string; estArrAt?: string; checkedAt: string } | null;
       }>(
-        `SELECT leg_id, mode, carrier_code, flight_number, pnr, origin_iata, dest_iata, ${TS('dep_at')} AS dep, ${TS('arr_at')} AS arr, hotel_name, confirmation_no, traveler_user_id, booked_by
+        `SELECT leg_id, mode, carrier_code, flight_number, pnr, origin_iata, dest_iata, ${TS('dep_at')} AS dep, ${TS('arr_at')} AS arr, hotel_name, confirmation_no, traveler_user_id, booked_by, status_json
          FROM travel_legs WHERE gig_id = $1 AND (traveler_user_id = $2 OR traveler_user_id IS NULL) ORDER BY dep_at`,
         [gigId, userId],
       );
       const travel: TravelLegOut[] = legs.rows.map((l) => ({
         id: l.leg_id, mode: l.mode, carrierCode: l.carrier_code, flightNumber: l.flight_number, pnr: l.pnr, originIata: l.origin_iata, destIata: l.dest_iata,
         depAt: l.dep, arrAt: l.arr, hotelName: l.hotel_name, confirmationNo: l.confirmation_no, travelerUserId: l.traveler_user_id, bookedBy: l.booked_by,
+        ...(l.status_json ? { flightStatus: { state: l.status_json.state, delayMinutes: l.status_json.delayMinutes, ...(l.status_json.estDepAt ? { estDepAt: l.status_json.estDepAt } : {}), ...(l.status_json.estArrAt ? { estArrAt: l.status_json.estArrAt } : {}), checkedAt: l.status_json.checkedAt } } : {}),
       }));
 
       const ch = await tx.query<{ version: number; field: CriticalField; old_value: string | null; new_value: string | null; at: string }>(

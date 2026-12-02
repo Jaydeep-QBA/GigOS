@@ -28,3 +28,5 @@ export * from './safety.js';
 export * from './plans.js';
 export * from './observability.js';
 export * from './sync.js';
+export * from './travel-parse.js';
+export * from './flight-watch.js';

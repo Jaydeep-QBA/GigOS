@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { parseTravelText, todayIST } from '@stageledger/domain';
 import { z } from 'zod';
 import { userFromRequest } from '../auth/guard.js';
 import type { TokenService } from '../auth/tokens.js';
@@ -128,6 +129,14 @@ export function registerGigRoutes(app: FastifyInstance, d: GigDeps): void {
     }),
   );
   app.post('/gigs/:id/ack', (req, reply) => guarded(req, reply, async (u) => d.daySheets.acknowledge(u, idOf(req))));
+
+  // Read a pasted booking confirmation into proposed legs (US-05.01, 05.02). Nothing is saved: the person checks and adds each leg.
+  app.post('/gigs/:id/travel/parse', (req, reply) =>
+    guarded(req, reply, async () => {
+      const b = z.object({ text: z.string().min(10).max(20_000) }).parse(req.body);
+      return { legs: parseTravelText(b.text, { today: todayIST(new Date(clock())) }) };
+    }),
+  );
 
   // Manual travel entry (US-05.03).
   app.post('/gigs/:id/travel', (req, reply) =>

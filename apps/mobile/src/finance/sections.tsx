@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../auth/AuthProvider';
 import type { DaySheet } from '../calendar/gigs-api';
 import { colors, radius, space } from '../theme';
+import { flightStatusLine } from '../travel/status';
 import { Button, ErrorText, Muted } from '../ui/kit';
 import type { BaggageReport, Expense, Pnl } from './api';
 import { amountText, baggageViews, expenseActions, expenseLine, formatKg, pnlView, STATUS_TEXT } from './viewmodel';
@@ -32,6 +33,7 @@ export function TravelSection({ sheet, onChanged }: { sheet: DaySheet; onChanged
               {l.mode === 'HOTEL' ? `Hotel — ${l.hotelName ?? ''}` : l.mode === 'FLIGHT' ? `${l.carrierCode ?? ''}-${l.flightNumber ?? ''} ${l.originIata ?? ''} → ${l.destIata ?? ''}` : l.mode === 'TRAIN' ? 'Train' : 'Cab'}
             </Text>
             <Muted>{[dep(l.depAt), l.pnr ? `PNR ${l.pnr}` : null, l.confirmationNo ? `Conf ${l.confirmationNo}` : null].filter(Boolean).join(' · ')}</Muted>
+            {flightStatusLine(l.flightStatus) ? <Text style={[s.text, l.flightStatus && (l.flightStatus.state === 'CANCELLED' || l.flightStatus.state === 'DIVERTED' || l.flightStatus.delayMinutes >= 20) ? s.danger : null]}>{flightStatusLine(l.flightStatus)}</Text> : null}
           </View>
           <Pressable accessibilityRole="button" onPress={async () => { await finance.removeTravel(sheet.gig.id, l.id).catch(() => setError('Could not remove it.')); onChanged(); }}>
             <Text style={s.danger}>Remove</Text>
