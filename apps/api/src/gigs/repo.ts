@@ -8,6 +8,7 @@ import {
   type GigStatus,
 } from '@stageledger/domain';
 import type { Db } from '../auth/users.js';
+import { snapshotCommission, storeCommissionLines } from '../finance/commission.js';
 
 /** Timestamps and dates are returned as ISO strings regardless of driver, so the JSON contract is stable. */
 export const TS = (c: string) => `to_char(${c} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -346,6 +347,8 @@ export class GigRepo {
 
     await tx.query(`UPDATE gigs SET status = $2, updated_at = now(), confirm_override_reason = COALESCE($3, confirm_override_reason) WHERE gig_id = $1`, [id, to, usedOverride]);
     await tx.query(`INSERT INTO gig_status_log (gig_id, workspace_id, from_status, to_status, changed_by, override_reason) VALUES ($1,$2,$3,$4,$5,$6)`, [id, row.workspace_id, row.status, to, userId, usedOverride]);
+    if (to === 'CONFIRMED') await snapshotCommission(tx, id);
+    if (to === 'COMPLETED') await storeCommissionLines(tx, id);
     if (to === 'CANCELLED' && row.status === 'CONFIRMED') {
       const v = await tx.query<{ v: number }>(`UPDATE gigs SET day_sheet_version = day_sheet_version + 1 WHERE gig_id = $1 RETURNING day_sheet_version AS v`, [id]);
       await tx.query(`INSERT INTO gig_changes (gig_id, workspace_id, version, field, old_value, new_value, changed_by) VALUES ($1,$2,$3,'STATUS',$4,$5,$6)`, [id, row.workspace_id, (v.rows[0] as { v: number }).v, row.status, to, userId]);

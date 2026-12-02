@@ -73,6 +73,9 @@ export default function AppLayout() {
       <Tabs.Screen name="insights" options={{ href: null, title: 'At a glance' }} />
       <Tabs.Screen name="contract" options={{ href: null, title: 'Agreement' }} />
       <Tabs.Screen name="credits" options={{ href: null, title: 'Session credits' }} />
+      <Tabs.Screen name="payouts" options={{ href: null, title: 'Band payouts' }} />
+      <Tabs.Screen name="my-payouts" options={{ href: null, title: 'What I am owed' }} />
+      <Tabs.Screen name="commission" options={{ href: null, title: 'Commission' }} />
       <Tabs.Screen name="discography" options={{ href: null, title: 'My discography' }} />
       <Tabs.Screen name="privacy" options={{ href: null, title: 'Privacy and my data' }} />
       <Tabs.Screen name="gateway-events" options={{ href: null, title: 'Online payments to check' }} />

@@ -1,5 +1,5 @@
 import { formatDateIN, formatINR, stateName } from '@stageledger/domain';
-import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary, GatewayEvent, PrivacyState, CreditSheet, DiscographyItem, Contract, Snapshot, Cashflow, ClientSpeed, LoadSpan } from './api';
+import type { Invoice, InvoicePreview, OdrPreview, PaymentResult, ReconStatus, ReminderState, TaxStatus, TdsImportResult, TdsLedger, TdsReconItem, NoticeState, EvidenceItem, SendNowState, PaymentLinkState, Gstr1Summary, GatewayEvent, PrivacyState, CreditSheet, DiscographyItem, Contract, Snapshot, Cashflow, ClientSpeed, LoadSpan, CommissionRule, GigCommission, GigPayouts, MyPayout, PayoutLine, SplitMode } from './api';
 import type { Delivery } from './notice-types';
 
 export interface OdrView {
@@ -663,3 +663,47 @@ export const speedLines = (s: ClientSpeed): string[] =>
   s.clients.map((c) => `${c.name}: ${c.avgDays === null ? 'no paid invoices yet' : `pays in ${c.avgDays} days${c.avgDays > s.thresholdDays ? ', ask for an advance' : ''}`}`);
 
 export const loadLine = (w: LoadSpan | null): string | null => (w ? `Heavy stretch: ${w.days} show days in a row from ${formatDateIN(w.from)} to ${formatDateIN(w.to)}, with no rest day.` : null);
+
+// ---- EP-06: commission and band payouts ------------------------------------------------------------------------
+
+export const SPLIT_MODES: { value: SplitMode; label: string }[] = [
+  { value: 'EQUAL', label: 'Equal' },
+  { value: 'FIXED_FEE', label: 'Fixed fee' },
+  { value: 'PERCENT_AFTER_FUND', label: 'Percentage' },
+];
+
+const ROLE_WORDS: Record<string, string> = { BOOKING_AGENT: 'booking agent', MANAGER: 'manager', COMBINED: 'manager and agent' };
+
+export function ruleLine(r: CommissionRule): string {
+  const scope = r.categories?.length ? r.categories.map((c) => c.toLowerCase()).join(', ') : 'all gigs';
+  const base = r.base === 'GROSS_FEE' ? 'the gross fee' : 'the fee after agreed expenses';
+  const sunset = r.termEndsOn ? `. Term ends ${formatDateIN(r.termEndsOn)}${r.sunset.length ? `, then ${r.sunset.map((s) => `${s.percentOfRate}% from month ${s.fromMonth}`).join(', ')}` : ', then nothing'}` : '';
+  return `${r.payee} (${ROLE_WORDS[r.role] ?? r.role}): ${r.bps / 100}% of ${base}, ${scope}${sunset}`;
+}
+
+export function gigCommissionLines(c: GigCommission): string[] {
+  if (!c.lines.length) return ['No commission rules apply to this gig.'];
+  const out = c.lines.map((l) => (l.applies ? `${l.payee}: ${formatINR(l.amountPaise)} (${l.rateBps / 100}% of ${formatINR(l.basePaise)}). ${l.tier}` : `${l.payee}: nothing on this kind of gig`));
+  out.push(`Total commission: ${formatINR(c.totalPaise)}${c.stored ? '' : ' (estimate until the gig is completed)'}`);
+  return out;
+}
+
+export const PAYOUT_WORDS: Record<string, string> = { OWED: 'Owed', PARTIALLY_PAID: 'Partly paid', SETTLED: 'Settled' };
+
+export function payoutRow(l: PayoutLine): { title: string; lines: string[]; tone: 'plain' | 'warn' | 'ok' } {
+  const lines = [`${PAYOUT_WORDS[l.status]}: ${formatINR(l.paidPaise)} of ${formatINR(l.amountPaise)}`];
+  for (const p of l.payments ?? []) lines.push(`Paid ${formatINR(p.amountPaise)} on ${formatDateIN(p.paidOn)}, UTR ${p.utr}`);
+  return { title: `${l.name ?? 'Member'}, ${l.roleLabel}`, lines, tone: l.status === 'SETTLED' ? 'ok' : l.status === 'PARTIALLY_PAID' ? 'warn' : 'plain' };
+}
+
+export function runLine(r: NonNullable<GigPayouts['run']>): string[] {
+  const out = [`Shared out: ${formatINR(r.poolPaise)}`, `Band fund: ${formatINR(r.fundPaise)}${r.fundBps ? ` (${r.fundBps / 100}% plus any rounding)` : ''}`];
+  if (r.shortfallPaise > 0) out.push(`Short by ${formatINR(r.shortfallPaise)}: the fees agreed are more than the gig earned`);
+  return out;
+}
+
+export function myPayoutRow(p: MyPayout): { title: string; lines: string[] } {
+  const lines = [`${PAYOUT_WORDS[p.status]}: ${formatINR(p.paidPaise)} of ${formatINR(p.amountPaise)}`];
+  for (const x of p.payments) lines.push(`Paid ${formatINR(x.amountPaise)} on ${formatDateIN(x.paidOn)}, UTR ${x.utr}`);
+  return { title: `${p.title}, ${formatDateIN(p.date)} (${p.roleLabel})`, lines };
+}

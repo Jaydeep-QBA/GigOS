@@ -21,6 +21,8 @@ export interface DealInput {
   travelReimbursedByClient?: Paise;
   /** Landed-deal warning threshold for travel ÷ gross, in basis points. Default 35%. */
   travelThresholdBps?: number;
+  /** Total commission from computed rule lines; replaces the single rate when set. */
+  commissionOverride?: Paise;
 }
 
 export type MarginBand = 'GREEN' | 'AMBER' | 'RED';
@@ -40,7 +42,7 @@ export function dealPnl(input: DealInput): DealResult {
   const other = input.otherCosts ?? 0;
   const travelCost = Math.max(0, input.travelStay + input.baggageCab - reimbursed);
   const commissionBasis = input.commissionBase === 'GROSS_FEE' ? input.grossFee : Math.max(0, input.grossFee - travelCost);
-  const commission = applyBps(commissionBasis, input.commissionBps);
+  const commission = input.commissionOverride ?? applyBps(commissionBasis, input.commissionBps);
   const net = input.grossFee - travelCost - other - input.crewPayouts - commission;
   const marginPercent = percent(net, input.grossFee);
   const travelPercent = percent(travelCost, input.grossFee);

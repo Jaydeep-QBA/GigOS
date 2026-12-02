@@ -295,7 +295,9 @@ export class FinanceRepo {
         const grossFeePaise = num(row.gross);
         const commissionBps = row.bps ?? 0;
         const commissionBase = row.base ?? 'GROSS_FEE';
-        const result = dealPnl({ structure, grossFee: grossFeePaise, travelStay: b.travelStay, baggageCab: b.baggageCab, otherCosts: b.other, crewPayouts: crewPayoutsPaise, commissionBps, commissionBase, travelThresholdBps: row.threshold });
+        const cl = await tx.query<{ t: string; n: number }>(`SELECT COALESCE(sum(amount_paise), 0)::text AS t, count(*)::int AS n FROM commission_lines WHERE gig_id = $1`, [gigId]);
+        const commissionOverride = (cl.rows[0]?.n ?? 0) > 0 ? num(cl.rows[0]?.t) : undefined;
+        const result = dealPnl({ structure, grossFee: grossFeePaise, commissionOverride, travelStay: b.travelStay, baggageCab: b.baggageCab, otherCosts: b.other, crewPayouts: crewPayoutsPaise, commissionBps, commissionBase, travelThresholdBps: row.threshold });
         return {
           structure, grossFeePaise, travelStayPaise: b.travelStay, baggageCabPaise: b.baggageCab, otherCostsPaise: b.other, reimbursedByClientPaise: b.reimbursedByClient,
           crewPayoutsPaise, result, pendingApprovalPaise, unbilledReimbursablePaise, commissionBps, commissionBase,

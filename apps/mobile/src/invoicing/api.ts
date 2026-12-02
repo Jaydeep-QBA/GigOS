@@ -3,6 +3,7 @@ import type { Delivery, EvidenceCheck, EvidenceFilter, EvidenceItem, GatewayEven
 import type { TdsImportResult, TdsLedger } from './tds-types';
 
 export type * from './tds-types';
+import type { BandMember, BandRule, CommissionRule, CommissionRuleInput, GigCommission, GigPayouts, MyPayout, PayoutLine, SplitMode } from './econ-types';
 import type { Cashflow, ClientSpeed, LoadSpan, Snapshot } from './insights-types';
 import type { Contract, ContractClauses, ContractDoc } from './contracts-types';
 import type { CreditSheet, CreditSheetInput, DiscographyItem } from './credits-types';
@@ -12,6 +13,7 @@ export type * from './privacy-types';
 export type * from './credits-types';
 export type * from './contracts-types';
 export type * from './insights-types';
+export type * from './econ-types';
 
 export type GstStatus = 'UNREGISTERED' | 'REGULAR' | 'COMPOSITION';
 
@@ -378,6 +380,18 @@ export function createInvoicingApi(baseUrl: string, getToken: () => Promise<stri
     loadWarning: (gigId: string) => call<{ warning: LoadSpan | null }>('GET', `/gigs/${gigId}/load-warning`).then((r) => r.warning),
     scheduleLoad: (from: string, to: string) => call<{ spans: LoadSpan[] }>('GET', `/me/schedule-load?from=${from}&to=${to}`).then((r) => r.spans),
     tallyXml: (ws: string, from: string, to: string) => download(`/workspaces/${ws}/tally.xml?from=${from}&to=${to}`, 'tally.xml'),
+    commissionRules: (ws: string, gigId?: string) => call<{ rules: CommissionRule[] }>('GET', `/workspaces/${ws}/commission-rules${gigId ? `?gigId=${gigId}` : ''}`).then((r) => r.rules),
+    addCommissionRule: (ws: string, r: CommissionRuleInput) => call<{ rule: CommissionRule }>('POST', `/workspaces/${ws}/commission-rules`, r).then((x) => x.rule),
+    removeCommissionRule: (ws: string, id: string) => call<{ ok: boolean }>('DELETE', `/workspaces/${ws}/commission-rules/${id}`),
+    gigCommission: (gigId: string) => call<GigCommission>('GET', `/gigs/${gigId}/commission`),
+    commissionStatement: (ws: string, from: string, to: string, kind: 'csv' | 'pdf') => download(`/workspaces/${ws}/commission-statement.${kind}?from=${from}&to=${to}`, `commission.${kind}`),
+    bandRule: (ws: string, gigId?: string) => call<{ rule: BandRule }>('GET', `/workspaces/${ws}/band-rule${gigId ? `?gigId=${gigId}` : ''}`).then((r) => r.rule),
+    saveBandRule: (ws: string, mode: SplitMode, fundBps: number, gigId?: string) => call<{ rule: BandRule }>('PUT', `/workspaces/${ws}/band-rule`, { mode, fundBps, ...(gigId ? { gigId } : {}) }).then((r) => r.rule),
+    bandMembers: (ws: string) => call<{ members: BandMember[] }>('GET', `/workspaces/${ws}/band-members`).then((r) => r.members),
+    saveBandMember: (ws: string, userId: string, p: { shareBps?: number; upiVpa?: string | null }) => call<{ members: BandMember[] }>('PUT', `/workspaces/${ws}/band-members/${userId}`, p).then((r) => r.members),
+    bandPayouts: (gigId: string) => call<GigPayouts>('GET', `/gigs/${gigId}/band-payouts`),
+    payBandLine: (lineId: string, p: { amountPaise?: number; utr: string; paidOn: string }) => call<{ line: PayoutLine }>('POST', `/band-payout-lines/${lineId}/pay`, p).then((r) => r.line),
+    myBandPayouts: () => call<{ payouts: MyPayout[] }>('GET', '/me/band-payouts').then((r) => r.payouts),
     contracts: (gigId: string) => call<{ contracts: Contract[] }>('GET', `/gigs/${gigId}/contracts`).then((r) => r.contracts),
     createContract: (gigId: string, c: Partial<ContractClauses> = {}) => call<{ contract: Contract }>('POST', `/gigs/${gigId}/contracts`, c).then((r) => r.contract),
     updateContract: (id: string, c: Partial<ContractClauses>) => call<{ contract: Contract }>('PUT', `/contracts/${id}`, c).then((r) => r.contract),

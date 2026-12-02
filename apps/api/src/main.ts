@@ -6,6 +6,8 @@ import { UserRepo } from './auth/users.js';
 import { DaySheetRepo } from './gigs/daysheet.js';
 import { GigRepo } from './gigs/repo.js';
 import { SecretBox } from './crypto/secretbox.js';
+import { BandService } from './finance/band.js';
+import { CommissionService } from './finance/commission.js';
 import { FinanceRepo } from './finance/repo.js';
 import { ClientRepo, TaxProfileRepo } from './invoicing/profile.js';
 import { InvoiceService } from './invoicing/service.js';
@@ -80,6 +82,7 @@ const app = buildServer({
   credits: { credits, tokens },
   contracts: { contracts, tokens },
   insights: { insights, tokens },
+  econ: { commission: new CommissionService(db), band: new BandService(db, (u, g) => financeRepo.pnl(u, g)), tokens },
   privacy: { privacy, tokens, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
   invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_KEY_ID'] && process.env['RAZORPAY_KEY_SECRET'] ? { paymentLinks: new RazorpayLinks(process.env['RAZORPAY_KEY_ID'], process.env['RAZORPAY_KEY_SECRET']) } : {}), ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
 });
