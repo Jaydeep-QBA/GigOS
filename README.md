@@ -97,6 +97,8 @@ pnpm --filter @stageledger/web dev      # http://localhost:3000
 
 ## Settings the API reads
 - `PUBLIC_BASE_URL`: the address clients and producers open for the signing pages (`/c/:token` for credits, `/k/:token` for contracts). Without it the links point at localhost.
+- `IP_HASH_SECRET`: key used to hash signers' IP addresses in the contract audit trail. Set a long random value in production.
+- Contract and credit-sheet messages are sent through console stand-ins in `main.ts` until real WhatsApp and email senders are wired in.
 - `OPS_TOKEN`: protects the operations endpoints (breach register, drills). Leave it unset in development.
 
 ## Launch tasks for session credits and contracts
