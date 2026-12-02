@@ -8,6 +8,8 @@ import {
   type GigStatus,
 } from '@stageledger/domain';
 import type { Db } from '../auth/users.js';
+import { gigLimit } from '@stageledger/domain';
+import { gigsThisMonth } from '../plans/service.js';
 import { snapshotCommission, storeCommissionLines } from '../finance/commission.js';
 
 /** Timestamps and dates are returned as ISO strings regardless of driver, so the JSON contract is stable. */
@@ -182,7 +184,7 @@ const EDITABLE: Record<string, { col: string; row: keyof GigRow; field?: string;
 
 export class GigError extends Error {
   constructor(
-    readonly code: 'NOT_FOUND' | 'FORBIDDEN' | 'INVALID_TRANSITION' | 'CONFLICT' | 'INVALID',
+    readonly code: 'NOT_FOUND' | 'FORBIDDEN' | 'INVALID_TRANSITION' | 'CONFLICT' | 'INVALID' | 'PLAN_LIMIT',
     readonly conflicts?: Conflict[],
     message?: string,
   ) {
@@ -266,15 +268,19 @@ export class GigRepo {
 
   create(userId: string, g: NewGig, now: Date = new Date()): Promise<{ gig: Gig; warnings: Conflict[] }> {
     return this.db.asUser(userId, async (tx) => {
+      // Free plan: a limited number of new gigs a month (US-00.13). Checked before anything is written.
+      const lim = await gigsThisMonth(tx, g.workspaceId, now);
+      const gl = gigLimit(lim.plan, lim.used);
+      if (!gl.allowed) throw new GigError('PLAN_LIMIT', undefined, gl.message ?? 'Plan limit reached');
       const holdExpires =
         g.holdExpiresAt ?? (g.status === 'FIRST_HOLD' ? new Date(now.getTime() + DEFAULT_HOLD_HOURS * 3_600_000).toISOString() : null);
       const ins = await tx
         .query<{ gig_id: string }>(
           `INSERT INTO gigs (workspace_id, title, category, status, hold_expires_at, event_date, venue_name, venue_city_iata, venue_state_code,
-             load_in_at, soundcheck_at, set_start_at, set_end_at, curfew_at, created_by, act_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING gig_id`,
+             load_in_at, soundcheck_at, set_start_at, set_end_at, curfew_at, created_by, act_id, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING gig_id`,
           [g.workspaceId, g.title, g.category ?? 'OTHER', 'INQUIRY', holdExpires, g.eventDate, g.venueName ?? null, g.cityIata ?? null, g.stateCode ?? null,
-           g.loadInAt ?? null, g.soundcheckAt ?? null, g.setStartAt ?? null, g.setEndAt ?? null, g.curfewAt ?? null, userId, g.actId ?? null],
+           g.loadInAt ?? null, g.soundcheckAt ?? null, g.setStartAt ?? null, g.setEndAt ?? null, g.curfewAt ?? null, userId, g.actId ?? null, now.toISOString()],
         )
         .catch((e: Error) => {
           if (/row-level security|violates/i.test(e.message)) throw new GigError('FORBIDDEN');

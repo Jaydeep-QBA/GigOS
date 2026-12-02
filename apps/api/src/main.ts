@@ -18,6 +18,8 @@ import { ClientRepo, TaxProfileRepo } from './invoicing/profile.js';
 import { InvoiceService } from './invoicing/service.js';
 import { LineupRepo } from './gigs/lineup.js';
 import { InviteWorker } from './notify/invites.js';
+import { PlanService } from './plans/service.js';
+import { withPrivacyNotice } from './privacy/notice.js';
 import { SubService } from './subs/service.js';
 import { RazorpayLinks } from './invoicing/payment-link.js';
 import { ContractService } from './contracts/service.js';
@@ -52,6 +54,9 @@ const evidenceStore = new FileEvidenceStore(process.env['EVIDENCE_DIR'] ?? '.evi
 const box = new SecretBox(process.env['FIELD_ENCRYPTION_KEY'] ?? '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', process.env['FIELD_HASH_KEY'] ?? '0f1e2d3c4b5a69788796a5b4c3d2e1f0');
 const profiles = new TaxProfileRepo(db, box);
 
+const publicBase = process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000';
+// Email to people who may have no account (clients, promoters, producers) carries the link to the short privacy notice (US-01.07).
+const thirdPartyEmail = withPrivacyNotice(consoleEmail, publicBase);
 const privacy = new PrivacyService(db, evidenceStore, { email: consoleEmail, whatsapp: consoleWhatsApp });
 setInterval(() => void privacy.runDueErasures().then(() => privacy.purgeAudit()).catch((e) => console.error('erasure run failed', e)), 15 * 60_000).unref();
 const otp = new OtpService(
@@ -62,20 +67,25 @@ const otp = new OtpService(
   },
   { secret: process.env['OTP_SECRET'] ?? 'dev-otp-secret' },
 );
+const planService = new PlanService(db, { ...(process.env['AI_DOC_CAP'] ? { aiDocCap: Number(process.env['AI_DOC_CAP']) } : {}), ...(process.env['FREE_AI_DOC_CAP'] ? { freeAiDocCap: Number(process.env['FREE_AI_DOC_CAP']) } : {}) });
 const subService = new SubService(db, consoleWhatsApp, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000');
-const credits = new CreditService(db, evidenceStore, otp, { email: consoleEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000');
+const credits = new CreditService(db, evidenceStore, otp, { email: thirdPartyEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000');
 const gigRepo = new GigRepo(db);
 const financeRepo = new FinanceRepo(db, evidenceStore);
 const insights = new InsightsService(db, (u, g) => financeRepo.pnl(u, g));
-const contracts = new ContractService(db, evidenceStore, otp, gigRepo, { email: consoleEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret');
-const receipts = new ReceiptRepo(db, (ids) => new ReceiptFallback(db, consoleEmail).run(ids));
+const contracts = new ContractService(db, evidenceStore, otp, gigRepo, { email: thirdPartyEmail, whatsapp: consoleWhatsApp }, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret');
+const receipts = new ReceiptRepo(db, (ids) => new ReceiptFallback(db, thirdPartyEmail).run(ids));
 const app = buildServer({
   onStatuses: (s) => receipts.apply(s),
   store: evidenceStore,
   repo: new MemoryEvidenceRepo(),
   whatsapp: { appSecret: process.env['WHATSAPP_APP_SECRET'] ?? 'dev-secret', verifyToken: process.env['WHATSAPP_VERIFY_TOKEN'] ?? 'dev-verify-token' },
   resolveWorkspace: async () => devWorkspace,
-  enqueue: async (job) => console.log('enqueue', job.messageId, job.sha256Hex.slice(0, 12)),
+  enqueue: async (job) => {
+    // Always stored and hashed; whether the AI reads it now or a person does depends on the plan's monthly cap (US-00.13).
+    const route = await planService.routeDocument(job.workspaceId, job.sha256Hex);
+    console.log('enqueue', job.messageId, job.sha256Hex.slice(0, 12), route);
+  },
   auth: {
     otp,
     tokens,
@@ -93,15 +103,17 @@ const app = buildServer({
   agency: { agency: new AgencyService(db, gigRepo), tokens },
   advance: { riders: new RiderService(db, evidenceStore), advance: new AdvanceService(db, evidenceStore, otp, gigRepo, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000', process.env['IP_HASH_SECRET'] ?? 'dev-ip-secret'), inbox: new ReviewInbox(db, evidenceStore), tokens },
   subs: { subs: subService, tokens },
+  plans: { plans: planService, tokens },
+  privacyContact: process.env['PRIVACY_CONTACT_EMAIL'] ?? null,
   showDay: { drift: new DriftService(db, gigRepo), safety: new SafetyService(db, evidenceStore), tokens },
   privacy: { privacy, tokens, ...(process.env['OPS_TOKEN'] ? { opsToken: process.env['OPS_TOKEN'] } : {}) },
-  invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: consoleEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_KEY_ID'] && process.env['RAZORPAY_KEY_SECRET'] ? { paymentLinks: new RazorpayLinks(process.env['RAZORPAY_KEY_ID'], process.env['RAZORPAY_KEY_SECRET']) } : {}), ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
+  invoicing: { db, store: evidenceStore, profiles, clients: new ClientRepo(db), invoices: new InvoiceService(db, evidenceStore, profiles), tokens, notify: { email: thirdPartyEmail, whatsapp: consoleWhatsApp }, ...(process.env['RAZORPAY_KEY_ID'] && process.env['RAZORPAY_KEY_SECRET'] ? { paymentLinks: new RazorpayLinks(process.env['RAZORPAY_KEY_ID'], process.env['RAZORPAY_KEY_SECRET']) } : {}), ...(process.env['RAZORPAY_WEBHOOK_SECRET'] ? { gateway: { secret: process.env['RAZORPAY_WEBHOOK_SECRET'] } } : {}) },
 });
 
 // Delivery worker: in dev it prints alerts instead of sending them. Production runs it as its own process with real senders.
 const worker = new NotificationWorker(db, consolePush, consoleWhatsApp);
 const inviteWorker = new InviteWorker(db, consoleWhatsApp, consoleSms);
-const reminderWorker = new ReminderWorker(db, consoleWhatsApp, consoleEmail);
+const reminderWorker = new ReminderWorker(db, consoleWhatsApp, thirdPartyEmail);
 setInterval(() => void reminderWorker.runOnce().catch((e) => console.error('reminder worker', e)), 5_000).unref();
 setInterval(() => void inviteWorker.runOnce().catch((e) => console.error('invite worker', e)), 5_000).unref();
 setInterval(() => void worker.runOnce().catch((e) => console.error('worker', e)), 5_000).unref();

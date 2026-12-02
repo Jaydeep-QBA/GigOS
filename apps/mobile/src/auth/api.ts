@@ -17,6 +17,7 @@ export type ApiErrorCode =
   | 'FORBIDDEN'
   | 'INVALID_TRANSITION'
   | 'CONFLICT'
+  | 'PLAN_LIMIT'
   | 'NETWORK'
   | 'UNKNOWN';
 

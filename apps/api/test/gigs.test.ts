@@ -30,6 +30,7 @@ beforeAll(async () => {
     INSERT INTO workspaces (workspace_id, type, name, owner_user_id) VALUES
       ('${W.solo}', 'SOLO', 'Arjun personal', '${U.arjun}'), ('${W.band}', 'BAND', 'The Kaveri Collective', '${U.meera}'),
       ('${W.other}', 'SOLO', 'Outsider', '00000000-0000-4000-8000-0000000000a9');
+    UPDATE workspaces SET plan = 'SOLO_PRO'; -- these tests add more gigs a month than the Free plan allows
     INSERT INTO workspace_members (workspace_id, user_id, role) VALUES
       ('${W.solo}', '${U.arjun}', 'ROLE_SOLO'), ('${W.band}', '${U.meera}', 'ROLE_ADMIN'), ('${W.band}', '${U.arjun}', 'ROLE_CREW'), ('${W.band}', '${U.rohan}', 'ROLE_CREW'),
       ('${W.other}', '00000000-0000-4000-8000-0000000000a9', 'ROLE_SOLO');

@@ -61,7 +61,7 @@ const patchGig = z
   .partial();
 
 const range = z.object({ from: date, to: date });
-const STATUS_HTTP = { NOT_FOUND: 404, FORBIDDEN: 403, INVALID_TRANSITION: 409, CONFLICT: 409, INVALID: 400 } as const;
+const STATUS_HTTP = { NOT_FOUND: 404, FORBIDDEN: 403, INVALID_TRANSITION: 409, CONFLICT: 409, INVALID: 400, PLAN_LIMIT: 402 } as const;
 
 export function registerGigRoutes(app: FastifyInstance, d: GigDeps): void {
   const clock = () => (d.now ? d.now() : Date.now());

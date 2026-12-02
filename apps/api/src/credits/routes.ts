@@ -1,3 +1,4 @@
+import { withNoticeFooter } from '../privacy/notice.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { userFromRequest } from '../auth/guard.js';
@@ -80,7 +81,7 @@ export function registerCreditRoutes(app: FastifyInstance, d: CreditDeps): void 
       return reply.code(204).send();
     }, false),
   );
-  app.get('/c/:token', async (_req, reply) => reply.header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').send(SIGN_PAGE));
+  app.get('/c/:token', async (_req, reply) => reply.header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').send(withNoticeFooter(SIGN_PAGE)));
 }
 
 /** The producer's page: reads the sheet, asks for a code, signs or asks for changes. Plain HTML so it opens on any phone. */

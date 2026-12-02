@@ -1,3 +1,4 @@
+import { withNoticeFooter } from '../privacy/notice.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { userFromRequest } from '../auth/guard.js';
@@ -71,7 +72,7 @@ export function registerContractRoutes(app: FastifyInstance, d: ContractDeps): v
       return reply.code(204).send();
     }, false),
   );
-  app.get('/k/:token', async (_req, reply) => reply.header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').send(SIGN_PAGE));
+  app.get('/k/:token', async (_req, reply) => reply.header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').send(withNoticeFooter(SIGN_PAGE)));
 }
 
 const SIGN_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign the agreement</title>

@@ -1,3 +1,4 @@
+import { withNoticeFooter } from '../privacy/notice.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { userFromRequest } from '../auth/guard.js';
@@ -52,7 +53,7 @@ export function registerSubRoutes(app: FastifyInstance, d: SubDeps): void {
   app.get('/public/sub/:token', (req, reply) => run(req, reply, () => d.subs.publicView(token(req)), false));
   app.post('/public/sub/:token/accept', (req, reply) => run(req, reply, () => d.subs.respond(token(req), 'ACCEPT'), false));
   app.post('/public/sub/:token/decline', (req, reply) => run(req, reply, () => d.subs.respond(token(req), 'DECLINE'), false));
-  app.get('/sub/:token', async (_req, reply) => reply.header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').send(SUB_PAGE));
+  app.get('/sub/:token', async (_req, reply) => reply.header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').send(withNoticeFooter(SUB_PAGE)));
 }
 
 const SUB_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Gig offer</title>

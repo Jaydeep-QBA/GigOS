@@ -8,6 +8,8 @@ import { registerEconRoutes, type EconDeps } from './finance/econ-routes.js';
 import { registerAgencyRoutes, type AgencyDeps } from './agency/routes.js';
 import { registerAdvanceRoutes, type AdvanceDeps } from './advance/routes.js';
 import { registerShowDayRoutes, type ShowDayDeps } from './showday/routes.js';
+import { registerNoticeRoutes } from './privacy/notice.js';
+import { registerPlanRoutes, type PlanDeps } from './plans/routes.js';
 import { registerSubRoutes, type SubDeps } from './subs/routes.js';
 import { registerFinanceRoutes, type FinanceDeps } from './finance/routes.js';
 import { registerInvoicingRoutes, type InvoicingDeps } from './invoicing/routes.js';
@@ -57,6 +59,9 @@ export interface ServerDeps {
   /** Show-day drift and the Safe-Gig toolkit (US-04.09, 04.10). */
   showDay?: ShowDayDeps;
   subs?: SubDeps;
+  plans?: PlanDeps;
+  /** The published address non-users can write to about their details (US-01.07). */
+  privacyContact?: string | null;
 }
 
 const safeEqual = (a: string, b: string) => {
@@ -100,6 +105,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   if (deps.advance) registerAdvanceRoutes(app, deps.advance);
   if (deps.showDay) registerShowDayRoutes(app, deps.showDay);
   if (deps.subs) registerSubRoutes(app, deps.subs);
+  if (deps.plans) registerPlanRoutes(app, deps.plans);
+  registerNoticeRoutes(app, deps.privacyContact ?? null);
 
   // Meta subscription handshake.
   app.get('/webhooks/whatsapp', async (req, reply) => {

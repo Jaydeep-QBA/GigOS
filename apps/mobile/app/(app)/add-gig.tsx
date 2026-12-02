@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { ApiError } from '../../src/auth/api';
+import { serverMessage } from '../../src/invoicing/api';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { buildNewGig, type FormErrors, type GigForm } from '../../src/calendar/form';
 import type { Workspace } from '../../src/calendar/gigs-api';
@@ -44,6 +45,7 @@ export default function AddGigScreen() {
     } catch (e) {
       if (e instanceof ApiError && e.code === 'CONFLICT') setError('This date clashes with another commitment. Save it as a hold or inquiry, then confirm from the calendar.');
       else if (e instanceof ApiError && e.code === 'NETWORK') setError('No internet connection. Adding gigs offline arrives with the offline sync update.');
+      else if (e instanceof ApiError && e.code === 'PLAN_LIMIT') setError(serverMessage(e, 'You have reached your plan limit for this month.')); // the form stays as typed, so nothing is lost
       else setError('The gig could not be saved.');
     } finally {
       setBusy(false);

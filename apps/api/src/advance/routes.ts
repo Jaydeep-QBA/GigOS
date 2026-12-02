@@ -1,3 +1,4 @@
+import { withNoticeFooter } from '../privacy/notice.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { userFromRequest } from '../auth/guard.js';
@@ -135,7 +136,7 @@ export function registerAdvanceRoutes(app: FastifyInstance, d: AdvanceDeps): voi
   app.post('/public/advance/:token/confirm', (req, reply) =>
     run(req, reply, () => d.advance.confirm(token(req), z.object({ code: z.string().trim().regex(/^[0-9]{6}$/), name: z.string().trim().min(1).max(200) }).strict().parse(req.body), ip(req)), false),
   );
-  app.get('/advance/:token', async (_req, reply) => reply.header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').send(ADVANCE_PAGE));
+  app.get('/advance/:token', async (_req, reply) => reply.header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').send(withNoticeFooter(ADVANCE_PAGE)));
 }
 
 const ADVANCE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Show advance</title>
