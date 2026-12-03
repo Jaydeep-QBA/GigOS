@@ -1,1 +1,1 @@
-{ "name": "demo-video", "private": true, "type": "module", "description": "Records the role-by-role walkthrough of the local app. Not part of the workspace build.", "dependencies": { "playwright-core": "^1.55.0" } }
+{"name":"demo-video","private":true,"type":"module","description":"Records the role-by-role walkthrough of the local app. Not part of the workspace build.","dependencies":{"@ffmpeg-installer/ffmpeg":"^1.1.0","playwright-core":"^1.55.0"}}

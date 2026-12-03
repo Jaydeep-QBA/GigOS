@@ -21,3 +21,4 @@ cdk.out/
 tools/demo-ids.json
 tools/demo-video/videos/
 tools/demo-video/shots/
+tools/demo-video/narration/

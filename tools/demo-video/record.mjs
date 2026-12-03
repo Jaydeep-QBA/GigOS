@@ -1,9 +1,37 @@
 // Records a role-by-role walkthrough of the local app as a video, driving the real screens in a real browser.
 //   1. API running with DEMO=1 and the web app running (see README "Run it locally").  2. node tools/demo-seed.mjs  3. node record.mjs
 // Everything shown is invented demo data. The video is written to ./videos/ as .webm.
-import { mkdirSync, renameSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { APP, IDS, PHONES, launch, route, sleep } from './lib.mjs';
+
+// ---- Voice-over: Windows' built-in speech (no network, no account). NARRATE=0 records a silent .webm only; VOICE picks another installed voice.
+const NARRATE = process.env.NARRATE !== '0';
+const VOICE = process.env.VOICE ?? 'Microsoft Zira Desktop';
+const RATE = 22050; // samples per second of every clip
+const WAVDIR = fileURLToPath(new URL('./narration/', import.meta.url));
+const PS1 = fileURLToPath(new URL('./speak.ps1', import.meta.url));
+mkdirSync(WAVDIR, { recursive: true });
+const clips = [];
+let clipNo = 0;
+/** Speaks `words` into a wave file now (the screen is still on the previous scene, so the wait is not seen) and returns its length. */
+function speak(words) {
+  if (!NARRATE || !words) return null;
+  const id = ++clipNo;
+  const txt = `${WAVDIR}n${id}.txt`, wav = `${WAVDIR}n${id}.wav`;
+  writeFileSync(txt, words, 'utf8');
+  const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS1, '-Voice', VOICE, '-InFile', txt, '-OutFile', wav, '-Rate', String(RATE)], { encoding: 'utf8' });
+  if (r.status !== 0) { console.log('  speech failed:', (r.stderr || r.stdout || '').slice(0, 200)); return null; }
+  const b = readFileSync(wav);
+  const at = b.indexOf('data');
+  const bytes = b.readUInt32LE(at + 4);
+  const clip = { wav, pcm: b.subarray(at + 8, at + 8 + bytes), ms: Math.round((bytes / 2 / RATE) * 1000), startMs: 0 };
+  clips.push(clip);
+  return clip;
+}
+const startClip = (clip, t0) => { if (clip) clip.startMs = Date.now() - t0; };
 
 const OUT = fileURLToPath(new URL('./videos/', import.meta.url));
 mkdirSync(OUT, { recursive: true });
@@ -44,6 +72,7 @@ const HOST = `<!doctype html><meta charset=utf-8><title>StageLedger walkthrough<
 </script>`;
 
 const { browser, context } = await launch({ viewport: { width: 1280, height: 800 }, recordVideo: { dir: OUT, size: { width: 1280, height: 800 } } });
+const T0 = Date.now(); // the video starts when the page opens, so every clip is placed relative to this
 const page = await context.newPage();
 await page.route(`${APP}/__host`, (r) => r.fulfill({ contentType: 'text/html', body: HOST }));
 await page.goto(`${APP}/__host`);
@@ -80,11 +109,16 @@ async function visit(path, q = {}, settle = 2000) {
   await wait(settle);
 }
 /** One scene: a caption, then the action. A scene that fails is noted and skipped so one slip never loses the whole video. */
-async function scene(title, text, fn, hold = 2200) {
+async function scene(title, text, fn, hold = 2200, words = `${title}. ${text}`) {
+  const clip = speak(words);
   await say(title, text);
+  startClip(clip, T0);
+  const began = Date.now();
   try { await fn?.(); } catch (e) { issues.push(`${title}: ${String(e).split('\n')[0]}`); console.log('  skipped:', title, String(e).split('\n')[0]); }
   if (process.env.SHOTS) await page.screenshot({ path: OUT + '../shots/rec-' + String(++shotNo).padStart(2, '0') + '.png' });
-  await wait(hold);
+  // Stay on this screen until the voice has finished, then a short beat.
+  const speaking = clip ? Math.max(0, clip.ms + 700 - (Date.now() - began)) : 0;
+  await wait(Math.max(hold, speaking));
 }
 let shotNo = 0;
 const text = (t, o = {}) => frame().getByText(t, { exact: true, ...o }).first();
@@ -96,6 +130,8 @@ async function signIn(who, blurb) {
   await f.goto(APP, { waitUntil: 'domcontentloaded' });
   const field = f.getByPlaceholder('10-digit Indian mobile number');
   await field.waitFor({ timeout: 30000 });
+  const first = !signedInBefore++;
+  const speech = first ? undefined : `Signing in as ${NAMES[who]}.`;
   await scene('Sign in with a phone number', 'No password: a one-time code goes to WhatsApp, or SMS if WhatsApp is slow. On this local copy any six digits work.', async () => {
     await typeInto(field, PHONES[who]);
     await tap(text('Send code'));
@@ -104,29 +140,38 @@ async function signIn(who, blurb) {
     await typeInto(code, '123456');
     await f.getByText('Verify', { exact: true }).last().click({ timeout: 2500 }).catch(() => undefined);
     await f.getByText('Calendar').first().waitFor({ timeout: 30000 });
-  }, 1200);
+  }, 1200, speech);
 }
+let signedInBefore = 0;
+let signedOutBefore = 0;
+const NAMES = { kabir: 'Kabir', meera: 'Meera', rohan: 'Rohan', ishaan: 'Ishaan', anita: 'Anita', dev: 'Dev' };
 async function signOut() {
-  await scene('Sign out', 'Signing out also removes this phone from alerts, so the next person on it gets none.', async () => { await tap(text('Sign out')); }, 1200);
+  const first = !signedOutBefore++;
+  await scene('Sign out', 'Signing out also removes this phone from alerts, so the next person on it gets none.', async () => { await tap(text('Sign out')); }, 1200, first ? undefined : '');
 }
 
 const TOTAL = 6;
 let done = 0;
 async function chapter(name, color, headline, blurb) {
+  const clip = speak(`${headline}. ${blurb}`);
   await setRole(name, color, blurb);
   await big(headline);
   await progress(Math.round((done / TOTAL) * 100));
   await say('', '');
-  await wait(2600);
+  startClip(clip, T0);
+  await wait(Math.max(2600, clip ? clip.ms + 800 : 0));
   done++;
 }
 
 // ---------- Opening ----------
+const openText = 'We follow six people through a week with one band, and then the promoter, who never installs the app.';
+const openClip = speak(`StageLedger, one app for the working musician. Calendar, travel, money and tax. ${openText}`);
 await setRole('Overview', '#6366f1', '');
 await big('One app for the working musician');
-await say('Calendar, travel, money and tax', 'We follow six people through a week with one band, and then two people who are not in the app at all: the promoter and the client.');
+await say('Calendar, travel, money and tax', openText);
+startClip(openClip, T0);
 await page.evaluate(() => { document.getElementById('who').innerHTML = '<b>Kabir</b> solo artist · <b>Meera</b> band leader and admin · <b>Rohan</b> drummer · <b>Ishaan</b> guitarist<br><b>Anita</b> the band’s CA, read only · <b>Dev</b> agency manager<br>All names, numbers and amounts are invented.'; });
-await wait(7000);
+await wait(Math.max(7000, openClip ? openClip.ms + 800 : 0));
 
 // ---------- 1. Solo artist ----------
 await chapter('Solo artist · Kabir', '#22c55e', 'A solo artist', 'Works alone in a personal workspace: his own gigs, holds, gear and money.');
@@ -253,14 +298,37 @@ await scene('The promoter’s show advance', 'The promoter answers the rider, co
   await scroll(350, 3);
 }, 2500);
 
-await say('That is the whole week', 'Calendar, Day Sheet, travel, expenses, invoicing, tax files, payouts, riders, agreements and the agency view, for six kinds of person.');
+const endText = 'Calendar, Day Sheet, travel, expenses, invoicing, tax files, payouts, riders, agreements and the agency view, for six kinds of person.';
+const endClip = speak(`That is the whole week. ${endText}`);
+await say('That is the whole week', endText);
+startClip(endClip, T0);
 await big('All of it runs locally');
 await progress(100);
-await wait(5000);
+await wait(Math.max(5000, endClip ? endClip.ms + 1200 : 0));
 
+const totalMs = Date.now() - T0;
 const recorded = await page.video().path();
 await context.close();
 await browser.close();
-renameSync(recorded, OUT + 'StageLedger-walkthrough.webm');
-console.log('\nVideo:', OUT + 'StageLedger-walkthrough.webm');
+const webm = OUT + 'StageLedger-walkthrough.webm';
+renameSync(recorded, webm);
+console.log('\nVideo:', webm);
+
+if (clips.length) {
+  // Lay every spoken clip onto one silent track at the moment its scene began, then join picture and voice.
+  const track = Buffer.alloc(Math.ceil(((totalMs + 1500) / 1000) * RATE) * 2);
+  for (const c of clips) {
+    const at = Math.round(((c.startMs + 250) / 1000) * RATE) * 2; // a quarter second in, so the words land just after the caption
+    if (at + c.pcm.length <= track.length) c.pcm.copy(track, at);
+  }
+  const hdr = Buffer.alloc(44);
+  hdr.write('RIFF', 0); hdr.writeUInt32LE(36 + track.length, 4); hdr.write('WAVEfmt ', 8); hdr.writeUInt32LE(16, 16); hdr.writeUInt16LE(1, 20); hdr.writeUInt16LE(1, 22);
+  hdr.writeUInt32LE(RATE, 24); hdr.writeUInt32LE(RATE * 2, 28); hdr.writeUInt16LE(2, 32); hdr.writeUInt16LE(16, 34); hdr.write('data', 36); hdr.writeUInt32LE(track.length, 40);
+  const voiceWav = OUT + 'voice-over.wav';
+  writeFileSync(voiceWav, Buffer.concat([hdr, track]));
+  const ffmpeg = createRequire(import.meta.url)('@ffmpeg-installer/ffmpeg').path;
+  const mp4 = OUT + 'StageLedger-walkthrough-with-voice.mp4';
+  const r = spawnSync(ffmpeg, ['-y', '-loglevel', 'error', '-i', webm, '-i', voiceWav, '-c:v', 'libx264', '-preset', 'medium', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', mp4], { encoding: 'utf8' });
+  if (r.status === 0) { console.log('Video with voice-over:', mp4); rmSync(WAVDIR, { recursive: true, force: true }); } else console.log('Could not join voice and picture:', r.stderr);
+}
 if (issues.length) console.log('\nScenes that did not complete:\n - ' + issues.join('\n - '));
