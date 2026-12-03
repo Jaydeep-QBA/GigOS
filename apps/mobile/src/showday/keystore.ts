@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import * as SecureStore from 'expo-secure-store';
+import { kv } from '../auth/kv';
 import { newKey, fromB64, toB64, type VaultDeps } from './vault';
 
 const KEY = 'stageledger.incidentKey.v1';
@@ -16,7 +16,7 @@ export const phoneVault: VaultDeps = {
 };
 
 export async function loadKey(): Promise<Uint8Array | null> {
-  const v = await SecureStore.getItemAsync(KEY);
+  const v = await kv.get(KEY);
   return v ? fromB64(v) : null;
 }
 
@@ -25,11 +25,11 @@ export async function ensureKey(): Promise<{ key: Uint8Array; created: boolean }
   const have = await loadKey();
   if (have) return { key: have, created: false };
   const key = newKey(phoneVault);
-  await SecureStore.setItemAsync(KEY, toB64(key));
+  await kv.set(KEY, toB64(key));
   return { key, created: true };
 }
 
 /** Restoring on a new phone from the written-down recovery code. */
 export async function restoreKey(key: Uint8Array): Promise<void> {
-  await SecureStore.setItemAsync(KEY, toB64(key));
+  await kv.set(KEY, toB64(key));
 }

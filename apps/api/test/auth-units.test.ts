@@ -122,3 +122,17 @@ describe('TokenService', () => {
     await expect(t.rotate(refreshToken, T0 + 31 * 86_400_000)).rejects.toMatchObject({ code: 'EXPIRED' });
   });
 });
+
+describe('local development shortcut', () => {
+  it('is off unless asked for: a wrong code still fails', async () => {
+    const { otp } = harness();
+    await otp.request(PHONE, T0);
+    await expect(otp.verify(PHONE, '000000', T0 + 1000)).rejects.toMatchObject({ code: 'INVALID' });
+  });
+  it('accepts any code when the dev server turns it on', async () => {
+    const sent: string[] = [];
+    const otp = new OtpService(new MemoryOtpStore(), { whatsapp: async (_p, c) => (sent.push(c), 'sent'), sms: async () => 'sent' }, { secret: 's', acceptAnyCode: true });
+    await otp.request(PHONE, T0);
+    await expect(otp.verify(PHONE, '111111', T0 + 1000)).resolves.toBeUndefined();
+  });
+});

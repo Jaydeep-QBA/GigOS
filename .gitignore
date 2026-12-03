@@ -16,3 +16,8 @@ cdk.out/
 .evidence-local/
 *.tsbuildinfo
 ~$*.docx
+
+# local demo
+tools/demo-ids.json
+tools/demo-video/videos/
+tools/demo-video/shots/

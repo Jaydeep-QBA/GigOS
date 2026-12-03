@@ -54,6 +54,8 @@ export interface OtpOptions {
   maxAttempts?: number;
   lockMs?: number;
   maxRequestsPerHour?: number;
+  /** LOCAL DEVELOPMENT ONLY: any code is accepted. The dev server turns this on; production wiring must never set it. */
+  acceptAnyCode?: boolean;
   /** Fall back to SMS if WhatsApp has not confirmed within this time (FRD §6: 15 s). */
   whatsappTimeoutMs?: number;
 }
@@ -65,7 +67,7 @@ export class OtpService {
     private readonly sender: OtpSender,
     opts: OtpOptions,
   ) {
-    this.o = { ttlMs: 5 * 60_000, maxAttempts: 5, lockMs: 15 * 60_000, maxRequestsPerHour: 5, whatsappTimeoutMs: 15_000, ...opts };
+    this.o = { ttlMs: 5 * 60_000, maxAttempts: 5, lockMs: 15 * 60_000, maxRequestsPerHour: 5, whatsappTimeoutMs: 15_000, acceptAnyCode: false, ...opts };
   }
 
   private hmac(phone: string, code: string): string {
@@ -113,6 +115,7 @@ export class OtpService {
 
   /** Consumes the code on success so it can never be replayed. */
   async verify(phone: string, code: string, now: number = Date.now()): Promise<void> {
+    if (this.o.acceptAnyCode) return; // local development only
     const rec = await this.store.get(phone);
     if (!rec) throw new OtpError('INVALID');
     if (rec.lockedUntil > now) throw new OtpError('LOCKED', Math.ceil((rec.lockedUntil - now) / 1000));

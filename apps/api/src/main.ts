@@ -71,13 +71,16 @@ const suppressedEmail = withSuppression(consoleEmail, db, opsMetrics.email);
 const thirdPartyEmail = withPrivacyNotice(suppressedEmail, publicBase);
 const privacy = new PrivacyService(db, evidenceStore, { email: consoleEmail, whatsapp: consoleWhatsApp });
 setInterval(() => void privacy.runDueErasures().then(() => privacy.purgeAudit()).catch((e) => console.error('erasure run failed', e)), 15 * 60_000).unref();
+/** Demo mode only (DEMO=1): the last sign-in code sent to each number, so the demo seed and the recorded walkthrough can sign in. Never on in production. */
+const demoOtp = new Map<string, string>();
 const otp = new OtpService(
   new MemoryOtpStore(),
   {
-    whatsapp: async (phone, code) => (console.log(`[DEV OTP] ${phone}  code ${code}  (WhatsApp)`), 'sent'),
-    sms: async (phone, code) => (console.log(`[DEV OTP] ${phone}  code ${code}  (SMS)`), 'sent'),
+    whatsapp: async (phone, code) => (demoOtp.set(phone, code), console.log(`[DEV OTP] ${phone}  code ${code}  (WhatsApp)`), 'sent'),
+    sms: async (phone, code) => (demoOtp.set(phone, code), console.log(`[DEV OTP] ${phone}  code ${code}  (SMS)`), 'sent'),
   },
-  { secret: process.env['OTP_SECRET'] ?? 'dev-otp-secret' },
+  // This is the local dev server (in-memory database): any 6-digit code signs in. Set STRICT_OTP=1 to check codes as production does.
+  { secret: process.env['OTP_SECRET'] ?? 'dev-otp-secret', acceptAnyCode: process.env['STRICT_OTP'] !== '1' },
 );
 const planService = new PlanService(db, { ...(process.env['AI_DOC_CAP'] ? { aiDocCap: Number(process.env['AI_DOC_CAP']) } : {}), ...(process.env['FREE_AI_DOC_CAP'] ? { freeAiDocCap: Number(process.env['FREE_AI_DOC_CAP']) } : {}) });
 const subService = new SubService(db, consoleWhatsApp, process.env['PUBLIC_BASE_URL'] ?? 'http://localhost:3000');
@@ -150,6 +153,22 @@ setInterval(() => void subService.tick().catch((e) => console.error('sub cascade
 if (process.env['AVIATIONSTACK_KEY']) {
   const watcher = new FlightWatcher(db, new AviationStackProvider(process.env['AVIATIONSTACK_KEY']), messenger);
   setInterval(() => void watcher.tick().catch((e) => console.error('flight watcher', e)), 5 * 60_000).unref();
+}
+
+if (process.env['DEMO'] === '1') {
+  app.get('/dev/otp/:phone', async (req) => {
+    const p = (req.params as { phone: string }).phone;
+    return { code: demoOtp.get(`+91${p}`) ?? demoOtp.get(p) ?? null };
+  });
+}
+
+// Local preview in a browser (Expo web on :8081) calls this API from another origin. Off unless asked for.
+if (process.env['DEV_CORS_ORIGIN']) {
+  const origin = process.env['DEV_CORS_ORIGIN'];
+  app.addHook('onRequest', async (req, reply) => {
+    reply.header('access-control-allow-origin', origin).header('access-control-allow-headers', 'authorization,content-type,x-ops-token').header('access-control-allow-methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS').header('vary', 'origin');
+    if (req.method === 'OPTIONS') return reply.code(204).send();
+  });
 }
 
 const port = Number(process.env['PORT'] ?? 3001);

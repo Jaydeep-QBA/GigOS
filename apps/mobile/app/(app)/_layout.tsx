@@ -3,7 +3,7 @@ import { Tabs, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { useSyncRunner } from '../../src/sync/useSync';
 import { badgeText } from '../../src/sync/viewmodel';
-import { Pressable, Text } from 'react-native';
+import { Platform, Pressable, Text } from 'react-native';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { registerThisDevice, unregisterThisDevice } from '../../src/notify/push';
 import { gigIdFromNotification } from '../../src/notify/register';
@@ -19,7 +19,9 @@ export default function AppLayout() {
   }, [http]);
 
   // Tapping an alert (including one that cold-started the app) opens that gig's Day Sheet.
-  const response = Notifications.useLastNotificationResponse();
+  // Platform never changes while the app runs, so this hook is always or never called. The browser preview has no notifications.
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  const response = Platform.OS === 'web' ? null : Notifications.useLastNotificationResponse();
   const handled = useRef<string | null>(null);
   useEffect(() => {
     if (!response) return;

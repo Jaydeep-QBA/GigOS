@@ -1,8 +1,8 @@
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
-import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { createHttp } from '../auth/api';
+import { kv } from '../auth/kv';
 import { ensurePushRegistration, removePushRegistration, type PushDeps } from './register';
 
 const TOKEN_KEY = 'stageledger.pushToken.v1';
@@ -26,6 +26,7 @@ export async function setupAndroidChannel(): Promise<void> {
 type Call = ReturnType<typeof createHttp>;
 
 export function registerThisDevice(call: Call): ReturnType<typeof ensurePushRegistration> {
+  if (Platform.OS === 'web') return Promise.resolve('unavailable' as const); // no push in the browser preview
   const deps: PushDeps = {
     getPermission: async () => (await Notifications.getPermissionsAsync()).status as 'granted' | 'denied' | 'undetermined',
     requestPermission: async () => (await Notifications.requestPermissionsAsync()).status as 'granted' | 'denied' | 'undetermined',
@@ -40,8 +41,8 @@ export function registerThisDevice(call: Call): ReturnType<typeof ensurePushRegi
       await call('POST', '/me/devices', { token, platform });
     },
     saveToken: async (t) => {
-      if (t) await SecureStore.setItemAsync(TOKEN_KEY, t);
-      else await SecureStore.deleteItemAsync(TOKEN_KEY);
+      if (t) await kv.set(TOKEN_KEY, t);
+      else await kv.remove(TOKEN_KEY);
     },
   };
   return setupAndroidChannel().then(() => ensurePushRegistration(deps));
@@ -49,13 +50,13 @@ export function registerThisDevice(call: Call): ReturnType<typeof ensurePushRegi
 
 export function unregisterThisDevice(call: Call): Promise<void> {
   return removePushRegistration({
-    loadToken: () => SecureStore.getItemAsync(TOKEN_KEY),
+    loadToken: () => kv.get(TOKEN_KEY),
     unregister: async (token) => {
       await call('DELETE', `/me/devices/${encodeURIComponent(token)}`);
     },
     saveToken: async (t) => {
-      if (t) await SecureStore.setItemAsync(TOKEN_KEY, t);
-      else await SecureStore.deleteItemAsync(TOKEN_KEY);
+      if (t) await kv.set(TOKEN_KEY, t);
+      else await kv.remove(TOKEN_KEY);
     },
   });
 }

@@ -11,7 +11,7 @@ TypeScript everywhere · **PostgreSQL 16** (RLS, money as BIGINT paise) · React
 | `packages/domain` | Pure rules shared by phone and server: money (paise), GST/place-of-supply, Rule 33, TDS, MSME interest, conflicts, deal P&L (incl. expense bucketing), baggage, UPI, Day Sheet timeline, change wording and curfew meter, the GST invoice engine (Rule 33 wizard, advance/balance, credit notes, amount in words) GSTR-1 working papers and the payment-reminder schedule and wording | 243 golden tests, encode the acceptance-criteria worked examples |
 | `packages/schemas` | Zod enums and the strict AI-extraction contract | tested |
 | `packages/db` | SQL migrations (`0001_core`, `0002_rls`, `0003_blackouts`, `0004_daysheet`, `0005_alerts`, `0006_invites`, `0007_expenses_travel_gear`, `0008_invoicing`, `0009_payment_reminders`, `0010_odr_pack`, `0011_tds_reconciliation`, `0012_notice_and_bsa`, `0013_receipts_gateway_send_now`, `0014_payment_links`, `0015_receipt_fallback`, `0016_privacy_rights`, `0017_evidence_checks`, `0018_credit_sheets`, `0019_contracts`, `0020_insight_settings`, `0021_commissions_splits`) and the permission-matrix tests | 90 permission-matrix and trigger tests on in-process Postgres |
-| `apps/api` | Fastify API: WhatsApp evidence webhook, phone-OTP auth + DPDP consent, gigs / holds / conflicts / blackouts, Day Sheet with before→after diffs and acknowledgements, crew alerts (outbox + delivery worker + Expo push and WhatsApp Cloud senders), bands with phone-number invitations (WhatsApp, SMS fallback), members, lineups and offers, expenses with hashed receipt photos, travel, gear and baggage checks, the real deal P&L, and GST invoicing (tax profile with encrypted PAN/bank, clients, gap-free numbering, hashed PDF with UPI QR, payments with TDS check, MSME overdue interest, credit notes, register and GSTR-1 CSVs, payment reminders to clients by WhatsApp or email, the MSME ODR filing pack, the TDS ledger and 26AS / AIS reconciliation, the gentle s.43B(h) notice, and the BSA s.63(4)(c) court bundle, the evidence ledger with re-verification, session credit sheets with producer co-signature, e-signed engagement contracts, the home snapshot, cash flow and Tally export, manager and agent commission with statements, band split rules with UPI payouts, and a role-masked Day Sheet PDF, plus the DPDP rights desk) — all queries run under row-level security | 425 tests, including commission rules, band payouts and the Day Sheet PDF; S3 Object Lock store and production wiring still to do |
+| `apps/api` | Fastify API: WhatsApp evidence webhook, phone-OTP auth + DPDP consent, gigs / holds / conflicts / blackouts, Day Sheet with before→after diffs and acknowledgements, crew alerts (outbox + delivery worker + Expo push and WhatsApp Cloud senders), bands with phone-number invitations (WhatsApp, SMS fallback), members, lineups and offers, expenses with hashed receipt photos, travel, gear and baggage checks, the real deal P&L, and GST invoicing (tax profile with encrypted PAN/bank, clients, gap-free numbering, hashed PDF with UPI QR, payments with TDS check, MSME overdue interest, credit notes, register and GSTR-1 CSVs, payment reminders to clients by WhatsApp or email, the MSME ODR filing pack, the TDS ledger and 26AS / AIS reconciliation, the gentle s.43B(h) notice, and the BSA s.63(4)(c) court bundle, the evidence ledger with re-verification, session credit sheets with producer co-signature, e-signed engagement contracts, the home snapshot, cash flow and Tally export, manager and agent commission with statements, band split rules with UPI payouts, and a role-masked Day Sheet PDF, plus the DPDP rights desk) — all queries run under row-level security | 427 tests, including commission rules, band payouts and the Day Sheet PDF; S3 Object Lock store and production wiring still to do |
 | `apps/mobile` | Expo app: sign-in and consent (EN/HI), Calendar with holds, clash banner and add-gig form, Day Sheet from real gigs with CHANGED badges, acknowledge, edit-times, push registration and crew delivery status, Band tab (create band, invite, members), accept/decline invitations and gig offers, lineup, expenses with camera receipts, travel, gear, baggage guardrail, profit card, deal editor, tax profile, clients, invoice builder with Rule 33 wizard, invoice detail with PDF share, payments and credit notes, invoice register, MSME recovery screen, TDS ledger with 26AS check, gentle notice, records-for-court bundle, client contact details, reminder timeline with pause and consent | 247 logic tests, including the insights, session-credit, contract, commission and payout screens; bundles for Android; not yet run on a device |
 | `apps/web` | Next.js; GST calculator page for CA review | builds |
 
@@ -27,6 +27,28 @@ pnpm --filter @stageledger/api dev      # dev API on :3001 — in-memory Postgre
 pnpm --filter @stageledger/mobile dev   # Expo. Android emulator reaches the API at 10.0.2.2; for a real phone set
                                         # EXPO_PUBLIC_API_URL=http://<your-PC-LAN-IP>:3001
 pnpm --filter @stageledger/web dev      # http://localhost:3000
+```
+
+## See it in a browser, with demo data
+The phone app also runs in a browser, which is the quickest way to look at every screen. Push alerts do not work there. Use two terminals:
+```powershell
+# Terminal 1: the API, with demo mode on. Any six digits sign in. PUBLIC_BASE_URL makes promoter and signing links point at this API.
+$env:DEMO = "1"; $env:PUBLIC_BASE_URL = "http://localhost:3001"; $env:DEV_CORS_ORIGIN = "http://localhost:8081"
+pnpm --filter @stageledger/api dev
+```
+```powershell
+# Terminal 2: the app in the browser, at http://localhost:8081
+cd apps/mobile; $env:EXPO_PUBLIC_API_URL = "http://localhost:3001"; npx expo start --web --port 8081
+```
+```powershell
+# Terminal 3, once the API is up: fill it with a made-up band (the data lives in memory and is gone when the API stops)
+node tools/demo-seed.mjs
+```
+Sign in as `9820000002` (band leader and admin), `9820000003` (drummer), `9820000004` (guitarist), `9820000005` (the band's CA, read only), `9820000006` (agency manager) or `9820000007` (solo artist), with any six digits. `STRICT_OTP=1` turns the any-code shortcut off. It exists only in this dev server, never in a production build.
+
+To record the role-by-role walkthrough video (needs Google Chrome; run the seed first, and again before every recording because the recording changes the data):
+```powershell
+cd tools/demo-video; npm install; npx playwright-core install ffmpeg; node record.mjs   # writes videos/StageLedger-walkthrough.webm
 ```
 
 ## Rules of the road

@@ -1,21 +1,17 @@
-import * as SecureStore from 'expo-secure-store';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createBandApi, type BandApi } from '../band/api';
 import { createGigsApi, type GigsApi } from '../calendar/gigs-api';
 import { createFinanceApi, type FinanceApi } from '../finance/api';
 import { createInvoicingApi, type InvoicingApi } from '../invoicing/api';
 import { createAuthApi, createHttp, type AuthApi } from './api';
+import { kv } from './kv';
 import { SessionManager, type KeyValueStore, type SessionState } from './session';
 import type { Lang } from './strings';
 
 /** Android emulator reaches the host machine at 10.0.2.2; set EXPO_PUBLIC_API_URL for a real phone or staging. */
 const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://10.0.2.2:3001';
 
-const secureStore: KeyValueStore = {
-  get: (k) => SecureStore.getItemAsync(k),
-  set: (k, v) => SecureStore.setItemAsync(k, v),
-  remove: (k) => SecureStore.deleteItemAsync(k),
-};
+const secureStore: KeyValueStore = kv;
 
 interface AuthContextValue {
   api: AuthApi;
